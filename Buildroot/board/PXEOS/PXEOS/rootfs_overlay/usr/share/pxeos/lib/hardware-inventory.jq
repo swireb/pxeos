@@ -105,30 +105,62 @@ def hardware_attachment($address; $kind; $records; $slots; $paths):
     else null end
   end;
 
+def pci_class_code:
+  if type == "string" then
+    (try capture("\\[(?<code>[0-9a-f]{4})\\]$"; "i").code catch null) |
+    if . == null then null else ascii_downcase end
+  else null end;
+
+def pci_text($limit; $placeholder):
+  if type != "string" then null
+  else
+    sub("[[:space:]]+\\[[0-9a-fA-F]{4}\\]$"; "") |
+    clean_text($limit) |
+    if . == null or test($placeholder; "i") then null else . end
+  end;
+
+def pci_devices:
+  gsub("\r"; "") | split("\n\n") |
+  [
+    .[] | select(length > 0) |
+    ([split("\n")[] | try capture("^(?<key>[^:]+):[\\t ]*(?<value>.*)$") catch empty] |
+      map({key, value}) | from_entries) as $fields |
+    ($fields.Slot | pci_address) as $address |
+    ($fields.Class | pci_class_code) as $class |
+    select($address != null and $class != null) |
+    ($fields.Vendor | pci_text(128; "^(vendor|unknown vendor)( [0-9a-f]{4})?$")) as $vendor |
+    ($fields.Device | pci_text(256; "^device( [0-9a-f]{4})?$")) as $product |
+    ($fields.SVendor | pci_text(128; "^(vendor|unknown vendor)( [0-9a-f]{4})?$")) as $sub_vendor |
+    ($fields.SDevice | pci_text(256; "^device( [0-9a-f]{4})?$")) as $sub_product |
+    {
+      address: $address,
+      classCode: $class,
+      vendor: (if $product != null then $vendor else ($sub_vendor // $vendor) end),
+      product: ($product // $sub_product)
+    }
+  ];
+
 def hardware_model:
   (.product | clean_text(256)) as $product | (.vendor | clean_text(128)) as $vendor |
   if $product == null then null
   elif $vendor == null or ($product | ascii_downcase | startswith($vendor | ascii_downcase)) then $product
   else ($vendor + " " + $product | clean_text(256)) // $product end;
 
-def hardware_gpus($hardware; $records; $slots; $paths):
-  [$hardware[] | select(.class == "display") |
-   ((.businfo | strings | sub("^pci@"; "") | pci_address) // null) as $address |
+def hardware_gpus($pci; $records; $slots; $paths):
+  [$pci[] | select(.classCode | startswith("03")) |
    {
      kind: "gpu",
      model: hardware_model,
-     attachment: hardware_attachment($address; "gpu"; $records; $slots; $paths)
+     attachment: hardware_attachment(.address; "gpu"; $records; $slots; $paths)
    }];
 
-def hardware_nics($interfaces; $hardware; $records; $slots; $paths):
-  [$interfaces | split("\n")[] | select(length > 0) | split("\t") as [$name, $device, $mac, $speed] |
+def hardware_nics($interfaces; $pci; $records; $slots; $paths):
+  [$interfaces | split("\n")[] | select(length > 0) | split("\t") as [$name, $device, $mac, $speed, $vendor, $product] |
    ($device | pci_address) as $address |
-   [$hardware[] | select(.class == "network")] as $candidates |
-   ([$candidates[] | select([.logicalname | if type == "array" then .[] else . end] | index($name) != null)][0] //
-    [$candidates[] | select($address != null and (.businfo | strings | sub("^pci@"; "") | pci_address) == $address)][0]) as $match |
+   ([$pci[] | select($address != null and (.classCode | startswith("02")) and .address == $address)][0]) as $match |
    {
      kind: "nic",
-     model: ($match | hardware_model),
+     model: (if $match != null then ($match | hardware_model) else ({vendor: $vendor, product: $product} | hardware_model) end),
      attachment: hardware_attachment($address; "nic"; $records; $slots; $paths),
      linkMbps: ($speed | positive_integer),
      mac: $mac
@@ -148,7 +180,7 @@ def hardware_disks($disks):
   ) | .devices;
 
 [$dmi | dmi_records] as $records |
-[(try ($hardware | fromjson) catch []) | .. | objects | select(has("class"))] as $hardware_devices |
+($pci_devices | pci_devices) as $pci |
 ($slots | split("\n") | map(ascii_downcase)) as $slot_addresses |
 ([$pci_paths | split("\n")[] | select(length > 0) | split("\t") |
   {key: .[0], value: .[1:]}] | from_entries) as $device_paths |
@@ -157,8 +189,8 @@ dmi_cpus($records) as $processors |
   version: 1,
   devices: (
     (if ($processors | length) > 0 then $processors else cpu_topology($topology; $cpuinfo) end) +
-    dmi_memory($records) + hardware_disks($disks) + hardware_gpus($hardware_devices; $records; $slot_addresses; $device_paths) +
-    hardware_nics($interfaces; $hardware_devices; $records; $slot_addresses; $device_paths) |
+    dmi_memory($records) + hardware_disks($disks) + hardware_gpus($pci; $records; $slot_addresses; $device_paths) +
+    hardware_nics($interfaces; $pci; $records; $slot_addresses; $device_paths) |
     map(with_entries(select(.value != null)))
   )
 } |

@@ -4,7 +4,16 @@
 rootpxe_hardware_probe() {
     local output="$1"
     shift
-    timeout -k 1 3 "$@" >"$output" 2>/dev/null || : >"$output"
+    timeout -k 1 5 "$@" >"$output" 2>/dev/null || : >"$output"
+}
+
+rootpxe_hardware_sysfs_field() {
+    local file="$1" value=
+    [[ -r $file ]] || return 0
+    IFS= read -r value <"$file" 2>/dev/null || return 0
+    value=${value//$'\t'/ }
+    value=${value//$'\r'/ }
+    printf '%s' "$value"
 }
 
 rootpxe_hardware_cpu_topology() {
@@ -27,7 +36,7 @@ rootpxe_hardware_cpu_topology() {
 }
 
 rootpxe_hardware_network_interfaces() {
-    local sys="$1" interface device address compact speed
+    local sys="$1" interface device base parent pci_addr address compact speed vendor product
     for interface in "$sys"/class/net/*; do
         # Software-only devices such as loopback and bridges have no parent
         # hardware device. Their MACs must not duplicate a physical NIC.
@@ -36,11 +45,26 @@ rootpxe_hardware_network_interfaces() {
         compact=${address//:/}
         [[ $compact =~ ^[0-9a-fA-F]{12}$ && $compact != 000000000000 ]] || continue
         device=$(readlink -f "$interface/device") || continue
+        base=${device##*/}
+        parent=${device%/*}
+        pci_addr=
+        vendor=
+        product=
+        if [[ $base =~ ^[0-9a-fA-F]{4}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}\.[0-7]$ ]]; then
+            pci_addr=$base
+        elif [[ $base =~ ^virtio[0-9]+$ && ${parent##*/} =~ ^[0-9a-fA-F]{4}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}\.[0-7]$ ]]; then
+            pci_addr=${parent##*/}
+        elif [[ -r $parent/idVendor && -r $parent/idProduct ]]; then
+            # USB NICs live under a USB controller; read USB descriptors instead
+            # of matching the upstream PCI USB controller.
+            vendor=$(rootpxe_hardware_sysfs_field "$parent/manufacturer")
+            product=$(rootpxe_hardware_sysfs_field "$parent/product")
+        fi
         speed=
         if [[ -r $interface/speed ]]; then
             { read -r speed <"$interface/speed"; } 2>/dev/null || speed=
         fi
-        printf '%s\t%s\t%s\t%s\n' "${interface##*/}" "${device##*/}" "${compact,,}" "$speed"
+        printf '%s\t%s\t%s\t%s\t%s\t%s\n' "${interface##*/}" "${pci_addr,,}" "${compact,,}" "$speed" "$vendor" "$product"
     done
 }
 
@@ -94,8 +118,11 @@ rootpxe_collect_hardware_inventory() (
     else
         : >"$temporary/dmi"
     fi
-    rootpxe_hardware_probe "$temporary/lshw" lshw -json -class display -class network
-    jq -e 'if type == "array" then all(.[]; type == "object" and (.class | type == "string")) else type == "object" and (.class | type == "string") end' "$temporary/lshw" >/dev/null 2>&1 || printf '[]\n' >"$temporary/lshw"
+    local -a lspci_args=(-Dvmm -nn)
+    if [[ -r /usr/share/hwdata/pci.ids ]]; then
+        lspci_args+=(-i /usr/share/hwdata/pci.ids)
+    fi
+    rootpxe_hardware_probe "$temporary/lspci" lspci "${lspci_args[@]}"
     rootpxe_hardware_probe "$temporary/lsblk" lsblk --bytes --json --output PATH,TYPE,TRAN,SIZE,MODEL
     if jq -e '
         def valid_size: (type == "number" and floor == . and . >= 0) or (type == "string" and test("^[0-9]+$"));
@@ -118,7 +145,7 @@ rootpxe_collect_hardware_inventory() (
     done >"$temporary/slots"
     [[ -r $cpuinfo ]] || cpuinfo=/dev/null
 
-    jq -nce --rawfile dmi "$temporary/dmi" --rawfile hardware "$temporary/lshw" \
+    jq -nce --rawfile dmi "$temporary/dmi" --rawfile pci_devices "$temporary/lspci" \
         --slurpfile disks "$temporary/disks" --rawfile topology "$temporary/cpus" \
         --rawfile cpuinfo "$cpuinfo" --rawfile interfaces "$temporary/nics" \
         --rawfile slots "$temporary/slots" --rawfile pci_paths "$temporary/pci" \
