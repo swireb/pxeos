@@ -62,7 +62,8 @@ index 62c515d50f..5a85f4368f 100644
 -NTFS_3G_VERSION = 2022.10.3
 +NTFS_3G_VERSION = 2026.2.25
  NTFS_3G_SOURCE = ntfs-3g_ntfsprogs-$(NTFS_3G_VERSION).tgz
- NTFS_3G_SITE = http://tuxera.com/opensource
+-NTFS_3G_SITE = http://tuxera.com/opensource
++NTFS_3G_SITE = https://download.tuxera.com/opensource
  NTFS_3G_CONF_OPTS = --disable-ldconfig
 diff --git a/support/config-fragments/minimal.config b/support/config-fragments/minimal.config
 index 3430fcce11..71344e2c69 100644

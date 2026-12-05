@@ -59,6 +59,13 @@ CUSTOM_SOURCE_SPECS = {
         "https://downloads.sourceforge.net/project/partimage/stable/0.6.9",
         "753a6c81f4be18033faed365320dc540fe5e58183eaadcd7a5b69b096fec6635",
     ),
+    "ntfs-3g": (
+        "NTFS_3G",
+        "2026.2.25",
+        "ntfs-3g_ntfsprogs-2026.2.25.tgz",
+        "https://download.tuxera.com/opensource",
+        "7754f3b32e8baf9c472459b4e9c981e3ae0f5039107cdd8d8201aed0a949008a",
+    ),
 }
 CUSTOM_SOURCE_URLS = {
     "cabextract": (
@@ -85,7 +92,12 @@ CUSTOM_SOURCE_URLS = {
         "https://downloads.sourceforge.net/project/partimage/stable/0.6.9/partimage-0.6.9.tar.bz2",
         "https://deb.debian.org/debian/pool/main/p/partimage/partimage_0.6.9.orig.tar.bz2",
     ),
+    "ntfs-3g": (
+        "https://download.tuxera.com/opensource/ntfs-3g_ntfsprogs-2026.2.25.tgz",
+        "https://distfiles.macports.org/ntfs-3g/ntfs-3g_ntfsprogs-2026.2.25.tgz",
+    ),
 }
+FS_PATCH = ROOT / "patch" / "filesystem" / "fs.patch"
 CONFIGS = tuple(ROOT / "configs" / name for name in ("fsx86.config", "fsx64.config", "fsarm64.config"))
 HTTP_SOURCE_PACKAGES = (
     ROOT / "Buildroot" / "package" / "chntpw" / "chntpw.mk",
@@ -346,8 +358,17 @@ class CabextractDownloadTests(unittest.TestCase):
         self.assertIn("mv -fT --", HELPER.read_text())
 
     def test_custom_package_sources_use_https_and_unique_pinned_hashes(self) -> None:
+        fs_patch = FS_PATCH.read_text()
         for package, (prefix, version, source, site, expected_hash) in CUSTOM_SOURCE_SPECS.items():
             with self.subTest(package=package):
+                if package == "ntfs-3g":
+                    self.assertIn(f"+{prefix}_VERSION = {version}\n", fs_patch)
+                    self.assertIn("-NTFS_3G_SITE = http://tuxera.com/opensource\n", fs_patch)
+                    self.assertIn(f"+{prefix}_SITE = {site}\n", fs_patch)
+                    self.assertEqual(
+                        fs_patch.count(f"+sha256  {expected_hash}  {source}"), 1
+                    )
+                    continue
                 package_dir = ROOT / "Buildroot" / "package" / package
                 package_mk = package_dir / f"{package}.mk"
                 package_hash = package_dir / f"{package}.hash"
@@ -364,6 +385,66 @@ class CabextractDownloadTests(unittest.TestCase):
                 self.assertEqual(
                     package_hash.read_text().count(f"sha256 {expected_hash} {source}"), 1
                 )
+
+    def test_fs_patch_updates_ntfs_3g_cleanly_and_is_idempotent(self) -> None:
+        patch_lines = FS_PATCH.read_text().splitlines(keepends=True)
+        start = next(
+            i for i, line in enumerate(patch_lines) if line.startswith("diff --git a/package/ntfs-3g/")
+        )
+        end = next(
+            i
+            for i in range(start + 1, len(patch_lines))
+            if patch_lines[i].startswith("diff --git ")
+            and not patch_lines[i].startswith("diff --git a/package/ntfs-3g/")
+        )
+        ntfs_patch = self.workdir / "ntfs-3g.patch"
+        ntfs_patch.write_text("".join(patch_lines[start:end]))
+
+        target_root = self.workdir / "patched-buildroot"
+        ntfs_dir = target_root / "package" / "ntfs-3g"
+        ntfs_dir.mkdir(parents=True)
+        (ntfs_dir / "ntfs-3g.hash").write_text(
+            "# Locally calculated\n"
+            "sha256  f20e36ee68074b845e3629e6bced4706ad053804cbaf062fbae60738f854170c  ntfs-3g_ntfsprogs-2022.10.3.tgz\n"
+            "sha256  231f7edcc7352d7734a96eef0b8030f77982678c516876fcb81e25b32d68564c  COPYING\n"
+            "sha256  d7bf9d064ac3e5840f9dd02422b7eeec4f1fd03f37fadbd043602be5e882304f  COPYING.LIB\n"
+        )
+        (ntfs_dir / "ntfs-3g.mk").write_text(
+            "################################################################################\n"
+            "#\n"
+            "# ntfs-3g\n"
+            "#\n"
+            "################################################################################\n\n"
+            "NTFS_3G_VERSION = 2022.10.3\n"
+            "NTFS_3G_SOURCE = ntfs-3g_ntfsprogs-$(NTFS_3G_VERSION).tgz\n"
+            "NTFS_3G_SITE = http://tuxera.com/opensource\n"
+            "NTFS_3G_CONF_OPTS = --disable-ldconfig\n"
+        )
+
+        functions = self.workdir / "patch-functions.sh"
+        functions.write_text(self.extract_function("rootpxe_build_apply_patch_once"))
+        driver = self.workdir / "patch-driver.sh"
+        driver.write_text(
+            "#!/usr/bin/env bash\n"
+            "set -euo pipefail\n"
+            f"source {shlex.quote(git_bash_path(functions))}\n"
+            f"rootpxe_build_apply_patch_once {shlex.quote(git_bash_path(ntfs_patch))}\n"
+            f"rootpxe_build_apply_patch_once {shlex.quote(git_bash_path(ntfs_patch))}\n"
+        )
+        result = subprocess.run(
+            [BASH, "-lc", f"cd {shlex.quote(git_bash_path(target_root))} && bash {shlex.quote(git_bash_path(driver))}"],
+            text=True,
+            capture_output=True,
+            errors="replace",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Patch already applied.", result.stdout)
+        self.assertIn("NTFS_3G_VERSION = 2026.2.25\n", (ntfs_dir / "ntfs-3g.mk").read_text())
+        self.assertIn("NTFS_3G_SITE = https://download.tuxera.com/opensource\n", (ntfs_dir / "ntfs-3g.mk").read_text())
+        self.assertIn(
+            f"sha256  {CUSTOM_SOURCE_SPECS['ntfs-3g'][4]}  ntfs-3g_ntfsprogs-2026.2.25.tgz\n",
+            (ntfs_dir / "ntfs-3g.hash").read_text(),
+        )
 
     def test_partclone_patch_tracks_pinned_release(self) -> None:
         version = CUSTOM_SOURCE_SPECS["partclone"][1]
@@ -581,7 +662,7 @@ class CabextractDownloadTests(unittest.TestCase):
                 result = self.run_printvars(prefix, version, source, site, output)
                 self.assertNotEqual(result.returncode, 0)
 
-    def test_verified_source_preseed_covers_only_the_fixed_six_package_list(self) -> None:
+    def test_verified_source_preseed_covers_only_the_approved_package_list(self) -> None:
         functions = self.workdir / "seed-list-functions.sh"
         functions.write_text(self.extract_function("rootpxe_build_seed_verified_sources"))
         config = self.workdir / ".config"
@@ -666,6 +747,56 @@ class CabextractDownloadTests(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode == 0, should_pass, result.stderr)
 
+        ntfs_hash = CUSTOM_SOURCE_SPECS["ntfs-3g"][4]
+        ntfs_source = CUSTOM_SOURCE_SPECS["ntfs-3g"][2]
+        ntfs_valid = f"sha256  {ntfs_hash}  {ntfs_source}\n"
+        patch_root = self.workdir / "patched-hash-cwd"
+        patch_pkg = patch_root / "package" / "ntfs-3g"
+        patch_pkg.mkdir(parents=True)
+        patch_hash_file = patch_pkg / "ntfs-3g.hash"
+        ntfs_driver = self.workdir / "ntfs-hash-driver.sh"
+        ntfs_driver.write_text(
+            "#!/usr/bin/env bash\n"
+            "set -euo pipefail\n"
+            f"PROJECT_DIRECTORY={shlex.quote(git_bash_path(project))}\n"
+            f"source {shlex.quote(git_bash_path(functions))}\n"
+            f"rootpxe_build_verified_source_hash ntfs-3g {ntfs_source} {ntfs_hash}\n"
+        )
+        outside_hash = self.workdir / "outside-ntfs.hash"
+        outside_hash.write_text(ntfs_valid)
+        for name, mode, should_pass in (
+            ("patched_valid", "valid", True),
+            ("patched_missing", "missing", False),
+            ("patched_wrong", "wrong", False),
+            ("patched_duplicate", "duplicate", False),
+            ("patched_symlink", "symlink", False),
+        ):
+            with self.subTest(name=name):
+                if patch_hash_file.exists() or patch_hash_file.is_symlink():
+                    patch_hash_file.unlink()
+                if mode == "valid":
+                    patch_hash_file.write_text(ntfs_valid)
+                elif mode == "wrong":
+                    patch_hash_file.write_text(f"sha256  {'0' * 64}  {ntfs_source}\n")
+                elif mode == "duplicate":
+                    patch_hash_file.write_text(ntfs_valid + ntfs_valid)
+                elif mode == "symlink":
+                    try:
+                        patch_hash_file.symlink_to(outside_hash)
+                    except (OSError, NotImplementedError) as error:
+                        self.skipTest(f"symlink creation unavailable: {error}")
+                result = subprocess.run(
+                    [
+                        BASH,
+                        "-lc",
+                        f"cd {shlex.quote(git_bash_path(patch_root))} && bash {shlex.quote(git_bash_path(ntfs_driver))}",
+                    ],
+                    text=True,
+                    capture_output=True,
+                    errors="replace",
+                )
+                self.assertEqual(result.returncode == 0, should_pass, result.stderr)
+
     def test_each_enabled_custom_package_uses_its_approved_spec_and_hash(self) -> None:
         functions = self.workdir / "all-seed-functions.sh"
         functions.write_text(
@@ -707,6 +838,11 @@ class CabextractDownloadTests(unittest.TestCase):
             "    printf '%s\\t%s\\t%s\\t%s\\n' \"$1\" \"$2\" \"$3\" \"${4:-}\" >>\"$SPY_LOG\"\n"
             "}\n"
             "rootpxe_build_seed_verified_sources\n"
+        )
+        ntfs_pkg = self.workdir / "package" / "ntfs-3g"
+        ntfs_pkg.mkdir(parents=True)
+        (ntfs_pkg / "ntfs-3g.hash").write_text(
+            f"sha256  {CUSTOM_SOURCE_SPECS['ntfs-3g'][4]}  {CUSTOM_SOURCE_SPECS['ntfs-3g'][2]}\n"
         )
         for package, (prefix, version, source, site, expected_hash) in CUSTOM_SOURCE_SPECS.items():
             with self.subTest(package=package):

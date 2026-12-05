@@ -255,6 +255,7 @@ rootpxe_build_verified_source_spec() {
         partclone) printf '%s\n' 'PARTCLONE|0.3.50|partclone-0.3.50.tar.gz|https://github.com/Thomas-Tsai/partclone/archive/0.3.50|ba66e6c7b46da3339bc7369ca90d647383660f8e74874a82dd8034a39193876e|https://github.com/Thomas-Tsai/partclone/archive/0.3.50/partclone-0.3.50.tar.gz|https://codeload.github.com/Thomas-Tsai/partclone/tar.gz/refs/tags/0.3.50' ;;
         testdisk) printf '%s\n' 'TESTDISK|7.2|testdisk-7.2.tar.bz2|https://www.cgsecurity.org|f8343be20cb4001c5d91a2e3bcd918398f00ae6d8310894a5a9f2feb813c283f|https://www.cgsecurity.org/testdisk-7.2.tar.bz2|https://distfiles.macports.org/testdisk/testdisk-7.2.tar.bz2' ;;
         partimage) printf '%s\n' 'PARTIMAGE|0.6.9|partimage-0.6.9.tar.bz2|https://downloads.sourceforge.net/project/partimage/stable/0.6.9|753a6c81f4be18033faed365320dc540fe5e58183eaadcd7a5b69b096fec6635|https://downloads.sourceforge.net/project/partimage/stable/0.6.9/partimage-0.6.9.tar.bz2|https://deb.debian.org/debian/pool/main/p/partimage/partimage_0.6.9.orig.tar.bz2' ;;
+        ntfs-3g) printf '%s\n' 'NTFS_3G|2026.2.25|ntfs-3g_ntfsprogs-2026.2.25.tgz|https://download.tuxera.com/opensource|7754f3b32e8baf9c472459b4e9c981e3ae0f5039107cdd8d8201aed0a949008a|https://download.tuxera.com/opensource/ntfs-3g_ntfsprogs-2026.2.25.tgz|https://distfiles.macports.org/ntfs-3g/ntfs-3g_ntfsprogs-2026.2.25.tgz' ;;
         *) return 1 ;;
     esac
 }
@@ -301,6 +302,10 @@ rootpxe_build_verified_source_hash() {
     local package=$1 source_name=$2 expected_hash=$3 hash_file actual_hash
 
     hash_file="$PROJECT_DIRECTORY/Buildroot/package/$package/$package.hash"
+    if [[ ! -e $hash_file && ! -L $hash_file && -e "package/$package/$package.hash" ]]; then
+        hash_file="package/$package/$package.hash"
+    fi
+    [[ -f $hash_file && ! -L $hash_file ]] || return 1
     actual_hash=$(awk -v source_name="$source_name" '
         $1 == "sha256" && $3 == source_name { count++; hash = $2 }
         END { if (count == 1) print hash; else exit 1 }
@@ -345,7 +350,7 @@ rootpxe_build_seed_verified_sources() {
 
     [[ -r .config && ! -L .config ]] || return 1
     grep -Fqx 'BR2_PRIMARY_SITE_ONLY=y' .config && return 0
-    for package in cabextract chntpw libhivex partclone testdisk partimage; do
+    for package in cabextract chntpw libhivex partclone testdisk partimage ntfs-3g; do
         rootpxe_build_seed_verified_source "$package" || return 1
     done
 }

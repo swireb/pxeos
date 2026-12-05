@@ -272,7 +272,7 @@ https://sources.buildroot.net
 BR2_PRIMARY_SITE_ONLY=y
 ```
 
-- 构建前会把下列六个本仓库自定义包预置到 Buildroot 实际打印出的 package 下载目录，缓存和下载都必须与各自唯一的 SHA-256 一致；标准 Buildroot 依赖仍由 Buildroot 的正常下载逻辑处理。所有预置 URL 均为 HTTPS，冷缓存下载、元数据/哈希校验或源码下载命令失败都会终止构建。
+- 构建前会把下列七个本仓库自定义或覆盖版本的源码包预置到 Buildroot 实际打印出的 package 下载目录，缓存和下载都必须与各自唯一的 SHA-256 一致；标准 Buildroot 依赖仍由 Buildroot 的正常下载逻辑处理。所有预置 URL 均为 HTTPS，冷缓存下载、元数据/哈希校验或源码下载命令失败都会终止构建。
 
 ```text
 # Buildroot 实际打印出的 package 下载目录变量
@@ -289,6 +289,7 @@ make source
 - partclone 0.3.50：主入口为 GitHub archive；已核验备用入口为 codeload（同一上游的另一入口，不是独立镜像）。
 - testdisk 7.2：主入口为 cgsecurity.org；已核验备用入口为 MacPorts distfiles。
 - partimage 0.6.9：主入口为 SourceForge；已核验备用入口为 Debian 原始源码包。
+- ntfs-3g 2026.2.25：主入口为 download.tuxera.com；已核验备用入口为 MacPorts distfiles。
 
 - 若用户显式启用只允许主站的配置，预置步骤不访问上述入口，交由 Buildroot 按该受限策略下载。该机制不关闭 TLS 或 Buildroot 的哈希校验；本仓库的 mock 回归只证明控制流和拒绝行为，不等同于完整 Buildroot、镜像站、设备或发布构建成功。
 

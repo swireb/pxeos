@@ -86,7 +86,7 @@ Asia/Shanghai
 ```text
 pxeos_build_kernel_regression.sh  # 合并的构建下载安全、依赖和内核相关回归。
 pxeos_build_dependencies_test.py  # 用包管理器替身核对 ARM64 交叉编译器需求、自动安装开关、APT 索引刷新与单次重试，以及 DNF 安装路径。
-pxeos_build_sources_test.py  # 以离线 mock 核对六个自定义 Buildroot 包的 HTTPS 主/备用预置、唯一 SHA-256、实际 package 下载目录、BR2_PRIMARY_SITE_ONLY 跳过、make source 失败传播及 Release/Beta 公共构建 YAML 契约。
+pxeos_build_sources_test.py  # 以离线 mock 核对七个自定义或补丁覆盖版本 Buildroot 包（含 ntfs-3g）的 HTTPS 主/备用预置、唯一 SHA-256、实际 package 下载目录、补丁幂等应用、BR2_PRIMARY_SITE_ONLY 跳过、make source 失败传播及 Release/Beta 公共构建 YAML 契约。
 pxeos_gconv_runtime_regression.sh  # 核对 libhivex 所需 glibc gconv Buildroot 配置。
 ```
 
