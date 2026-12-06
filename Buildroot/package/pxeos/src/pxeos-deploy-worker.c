@@ -103,6 +103,8 @@ int main(int argc, char **argv)
         if (child < 0 && errno == ECHILD) {
             if (requested || access(argv[1], F_OK) == 0)
                 return stopped_exit;
+            if (interrupted)
+                return 1;
             return worker_status == 0 ? 0 : 1;
         }
         if (requested || interrupted || !worker_live)

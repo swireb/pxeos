@@ -55,6 +55,19 @@ rootpxe_deploy_mounts_to_clean() {
     ' "$1" "$2"
 }
 
+rootpxe_deploy_unescape_mountinfo_path() {
+    local _rx_unesc_raw=$1 _rx_unesc_outvar=$2 _rx_unesc_out='' _rx_unesc_rest='' _rx_unesc_oct='' _rx_unesc_ch=''
+    _rx_unesc_rest=$_rx_unesc_raw
+    while [[ $_rx_unesc_rest =~ ^([^\\]*)\\([0-7]{3})(.*)$ ]]; do
+        _rx_unesc_out+=${BASH_REMATCH[1]}
+        _rx_unesc_oct=${BASH_REMATCH[2]}
+        _rx_unesc_rest=${BASH_REMATCH[3]}
+        printf -v _rx_unesc_ch "\\$_rx_unesc_oct"
+        _rx_unesc_out+=$_rx_unesc_ch
+    done
+    printf -v "$_rx_unesc_outvar" '%s' "${_rx_unesc_out}${_rx_unesc_rest}"
+}
+
 rootpxe_deploy_retry_cleanup() {
     local baseline=$1 current=${2:-/proc/self/mountinfo} mounts path
     [[ -s $baseline && -r $current ]] || return 1
@@ -63,7 +76,7 @@ rootpxe_deploy_retry_cleanup() {
         # Unmount children before their parents and stacked mounts in reverse order.
         while read -r _ _ path; do
             [[ -n $path ]] || continue
-            printf -v path '%b' "$path"
+            rootpxe_deploy_unescape_mountinfo_path "$path" path
             umount -- "$path" || return 1
         done < <(sort -k1,1nr -k2,2nr <<<"$mounts")
         mounts=$(rootpxe_deploy_mounts_to_clean "$baseline" "$current") || return 1

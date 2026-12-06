@@ -266,11 +266,12 @@ bash packages/pxeos/tests/run-startup-regression.sh --manual-http-integration "$
 
 S99 测试副本只替换一次 handoff 目录赋值，其他分支执行生产代码；任务入口使用记录桩保存已消费字段，并在隔离目录创建 recovery 标记后退出。逐例清除标记，避免用例间污染。本验证不执行真实任务 check-in、镜像传输、磁盘写入或任务完成后的真实电源动作。维护模式的 PE 由 iPXE 直接 SAN 引导，实机 PE 启动不属于这些用例的验证范围。
 
-## 脚本审计回归（3）
+## 脚本审计回归（4）
 
 - 脚本及核对范围如下。
 
 ```text
+pxeos_audit_2026_12_06_regression.sh  # 核对 2026-12-06 PXEOS 全量审计修复：pxeosmbrfix 输入完整性与 storage_fs dup(fd) 泄漏防护、pxeos-deploy-worker 信号中断返回非零、procsfdisk.awk 重复起止与扩展边界、partition-funcs.sh 数组传参与扇区校验、funcs.sh/deploy-control.sh/uefi-boot.sh/hardware-inventory.sh 安全解析与无换行 sysfs 读取、init.d 与 /bin/pxeos* 入口超时/端口/主机校验以及 build.sh/download_helpers.sh/发布脚本防护；其中 pxeosmbrfix 缺行与 g++ 编译受宿主机无 g++ 跳过，pxeos-deploy-worker 采用本地 gcc 编译实测。
 pxeos_script_audit_regression.sh  # 提取局部函数，以命令替身覆盖扩展分区、SATA/NVMe 名称碰撞、坏分区 dump、单文件恢复、printf、控制字符及数组作用域、恢复格式与选择、时间显示、hash 前置门禁、磁盘容量、假钟倒计时、压缩参数、主机名、库存与 LVM probe 清理、算术错误传播。
 pxeos_script_io_regression.sh  # 以临时普通文件核对 NFS/SMB 的 EXIT/INT/TERM 四份 Cloud-init 私有文件清理及自有派生计划清理、umask/trap 保留、缺库及 source 失败、入口停止、有限设备重读、raw 引导区逻辑字节、GPT backup 与 raw 区分及坏 raw 在清表前拒绝、日志折行、严格 JSON 响应、任务库存/磁盘健康/非镜像完成的 HTTP 失败门禁，以及大于 2^31 和接近 GPT 安全整数上界的 LBA 精确读回。设备重读和写入只调用函数替身，不执行真实 sfdisk、nvme 或 LVM。
 pxeos_task_http_regression.sh  # 以 curl 替身核对私有 form/JSON 文件原始字节、无附加换行、curl 参数和 stdin、EOF、真实返回码、重定向拒绝及成功/失败/信号/临时目录失败后的清理。

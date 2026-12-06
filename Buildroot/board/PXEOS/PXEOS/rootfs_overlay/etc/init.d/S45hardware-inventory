@@ -16,9 +16,10 @@ umask 077
 mkdir -p "$state" || exit 0
 chmod 700 "$state" || exit 0
 host='' token='' mac=''
-for arg in $(cat /proc/cmdline); do
+while IFS= read -r arg; do
+    [[ -n $arg ]] || continue
     case $arg in hardware_hostid=*) host=${arg#*=};; hardware_token=*) token=${arg#*=};; mac=*) mac=${arg#*=};; esac
-done
+done < <(tr '\0 ' '\n\n' </proc/cmdline)
 if [[ $host =~ ^[1-9][0-9]*$ && $token =~ ^[a-f0-9]{64}$ && -n $mac ]]; then
     printf '%s\n%s\n%s\n\n' "$host" "$token" "$mac" >"$state/context.tmp" && mv "$state/context.tmp" "$state/context"
 fi

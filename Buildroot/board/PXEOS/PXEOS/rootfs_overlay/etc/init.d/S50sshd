@@ -69,8 +69,13 @@ stop() {
     rootpxe_log_boot_run ssh-service.log stop foreground start-stop-daemon --stop --pidfile "$PIDFILE" \
         --exec "/usr/sbin/$DAEMON"
     status=$?
-    while [[ -f $PIDFILE ]]; do
+    local wait_ticks=0 pid=
+    while [[ -f $PIDFILE && $wait_ticks -lt 50 ]]; do
+        if read -r pid <"$PIDFILE" 2>/dev/null && [[ $pid =~ ^[1-9][0-9]*$ ]]; then
+            kill -0 "$pid" 2>/dev/null || break
+        fi
         sleep 0.1
+        wait_ticks=$((wait_ticks + 1))
     done
     if [[ $status -eq 0 ]]; then
         pxeos_service_status_finish 'Done'

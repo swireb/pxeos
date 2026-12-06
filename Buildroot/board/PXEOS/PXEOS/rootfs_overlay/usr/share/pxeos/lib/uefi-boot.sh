@@ -186,7 +186,10 @@ rootpxe_uefi_read_entries() {
                     printf -v signature '0x%08x' "$((16#${signature#0x}))"
                 fi
                 classification=local
-                uefi_entries+=("$id|$active|$number|$kind|$signature|$((start))|$((size))|$path|$classification")
+                local start_dec size_dec
+                if [[ $start == 0x* ]]; then start_dec=$((16#${start:2})); else start_dec=$((10#$start)); fi
+                if [[ $size == 0x* ]]; then size_dec=$((16#${size:2})); else size_dec=$((10#$size)); fi
+                uefi_entries+=("$id|$active|$number|$kind|$signature|$start_dec|$size_dec|$path|$classification")
             elif [[ $device_path == *'MAC('* || $device_path == *'IPv4('* || $device_path == *'IPv6('* || $device_path == *'Uri('* ]]; then
                 uefi_entries+=("$id|$active|||||||network")
             elif [[ $device_path == *'HD('* || $device_path == *'NVMe('* || $device_path == *'Sata('* || $device_path == *'Ata('* ]]; then

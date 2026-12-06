@@ -8,7 +8,8 @@ OS_ID_WIN8=6
 # arguments; authenticated checkin supplies those values first.
 pxeos_checkin_runtime_setup() {
     local arg
-    for arg in $(cat /proc/cmdline | tr -d \\0); do
+    while IFS= read -r arg; do
+        [[ -n $arg ]] || continue
         case $arg in
             initsh)
                 ash -i
@@ -20,7 +21,7 @@ pxeos_checkin_runtime_setup() {
                 [[ ${imgPartitionType:-} != all && ${imgPartitionType:-} != mbr ]] && nombr=1
                 ;;
         esac
-    done
+    done < <(tr '\0 ' '\n\n' </proc/cmdline)
     clearScreen
     displayBanner
     osname=""

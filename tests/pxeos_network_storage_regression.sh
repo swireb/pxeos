@@ -213,7 +213,7 @@ sed \
   -e "s|/sbin/udhcpc|$tmp/mock/udhcpc|g" \
   -e 's|read p_ifaces <<< .*|p_ifaces=eth0|' \
   -e 's|read o_ifaces <<< .*|o_ifaces=|' \
-  -e 's|linkstate=$(/bin/cat /sys/class/net/$iface/carrier)|linkstate=1|' \
+  -e 's|linkstate=$(/bin/cat .*carrier.*|linkstate=1|' \
   -e 's|sleep [0-9][0-9]*|:|g' \
   -e 's|read -t 60|:|' \
   "$network" >"$tmp/S40network"
@@ -321,7 +321,7 @@ sed \
   -e "s|/usr/share/pxeos/lib/log-paths.sh|$tmp/log-paths.sh|" \
   -e 's|read p_ifaces <<< .*|p_ifaces=eth0|' \
   -e 's|read o_ifaces <<< .*|o_ifaces=|' \
-  -e 's|linkstate=$(/bin/cat /sys/class/net/$iface/carrier)|linkstate=1|' \
+  -e 's|linkstate=$(/bin/cat .*carrier.*|linkstate=1|' \
   -e 's|sleep [0-9][0-9]*|:|g' \
   -e 's|read -r -t 60|:|' \
   -e "s|reboot\$|$tmp/mock/reboot|" \

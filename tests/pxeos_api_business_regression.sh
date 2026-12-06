@@ -296,11 +296,11 @@ test_error_stage_field() {
         if [[ $calls -eq 1 ]]; then
             printf '%s\n' '{"accepted":true,"waitSec":60,"failureAction":"reboot"}' 200
         else
-            printf '%s\n' '{"status":"deleted"}'
+            printf '%s\n' '{"status":"deleted"}' 200
         fi
     }
     taskid=77; task_token=0123456789abcdef; mac=001122334455; pxeapi='http://mock/service/'
-    rootpxe_error_wait_for_retry "$message" TEST_ERROR || [[ $? -eq 2 ]] || fail 'error retry fixture did not pause safely'
+    rootpxe_error_wait_for_retry "$message" TEST_ERROR || [[ $? -eq 75 ]] || fail 'error retry fixture did not pause safely'
     if [[ -n $expected_stage ]]; then
         grep -Fqx "stage=$expected_stage" "$trace" || fail 'safe resume stage was not submitted as an independent form field'
     else
@@ -342,7 +342,7 @@ set +e
 rootpxe_error_wait_for_retry 'capture failed' TEST_ERROR >>"$error_report_output" 2>&1
 error_report_status=$?
 set -e
-[[ $error_report_status -eq 2 && $failure_clock == 160 && $(cat "$error_report_calls") == 1 ]] || fail 'identity conflict was retried, accepted or skipped failure wait'
+[[ $error_report_status -eq 75 && $failure_clock == 160 && $(cat "$error_report_calls") == 1 ]] || fail 'identity conflict was retried, accepted or skipped failure wait'
 grep -Fqx '[ERROR]  Error report rejected (HTTP 409). Stopping task.' "$error_report_output" \
     || fail 'error report rejection must include the HTTP status and controlled error'
 grep -Fqx '[ERROR]  server rejected' "$error_report_output" || fail 'controlled error reason missing'
@@ -402,7 +402,7 @@ case "$*" in
       echo '{"version":2,"partitionTable":"mbr","originalDiskBytes":102400000,"logicalSectorBytes":512,"physicalSectorBytes":512,"minDeployBytes":102400000,"partitions":[{"number":1,"startSectors":2048,"originalSectors":8192,"minSectors":8192,"typeGuid":"0x5","flags":[],"role":"extended_container","resizable":false,"fs":"","uuid":"","partuuid":"","artifact":"","kind":"extended","logicalNumbers":[5,6],"ebrReservedSectors":2},{"number":5,"startSectors":2050,"originalSectors":2048,"minSectors":2048,"typeGuid":"0x83","flags":[],"role":"data","resizable":true,"fs":"ntfs","uuid":"swap-uuid","partuuid":"swap-partuuid","artifact":"d1p5.img","kind":"logical","parentNumber":1},{"number":6,"startSectors":5000,"originalSectors":1024,"minSectors":1024,"typeGuid":"0x82","flags":[],"role":"swap","resizable":false,"fs":"swap","uuid":"swap-uuid","partuuid":"swap-partuuid","artifact":"","kind":"logical","parentNumber":1}]}'
     elif [[ $BLKTYPE == swap ]]; then echo '{"version":1,"partitionTable":"mbr","originalDiskBytes":102400000,"logicalSectorBytes":512,"physicalSectorBytes":512,"minDeployBytes":1572864,"partitions":[{"number":2,"startSectors":2048,"originalSectors":1024,"minSectors":1024,"typeGuid":"82","flags":[],"role":"swap","resizable":false,"fs":"swap","uuid":"swap-uuid","partuuid":"swap-partuuid","artifact":""}]}' ; else echo '{}' ; fi
     exit 0 ;;
-  *'-n '*) echo "$*" >>$JQ_ARGS_LOG; echo '[]'; exit 0 ;;
+  *'-n '*) echo "$*" >>$JQ_ARGS_LOG; echo '{"ok":true,"basis":"custom","minTargetBytes":1,"partitions":[]}'; exit 0 ;;
   *'type == "object"'*) exit 0 ;;
   *'.deploymentLayout != null'*|*'.originalSchema != null'*) exit 1 ;;
   *'role == "other"'*) exit 0 ;;
@@ -714,6 +714,9 @@ cp "$root/Buildroot/board/PXEOS/PXEOS/rootfs_overlay/usr/share/pxeos/lib/cloud-i
 cp "$root/Buildroot/board/PXEOS/PXEOS/rootfs_overlay/usr/share/pxeos/lib/linux-hostname.sh" "$tmp/linux-hostname.sh"
 cp "$root/Buildroot/board/PXEOS/PXEOS/rootfs_overlay/usr/share/pxeos/lib/uefi-boot.sh" "$tmp/uefi-boot.sh"
 cp "$overlay/usr/share/pxeos/lib/capture-direct.sh" "$tmp/capture-direct.sh"
+cp "$overlay/usr/share/pxeos/lib/storage-io.sh" "$tmp/storage-io.sh"
+cp "$overlay/usr/share/pxeos/lib/disk-health.sh" "$tmp/disk-health.sh"
+cp "$overlay/usr/share/pxeos/lib/hardware-inventory.sh" "$tmp/hardware-inventory.sh"
 sed "s|/tmp/log|$tmp/log|g" "$root/Buildroot/board/PXEOS/PXEOS/rootfs_overlay/usr/share/pxeos/lib/log-paths.sh" >"$tmp/log-paths.sh"
 printf '\nif declare -F task_log_test_emulate_pin_flags >/dev/null; then task_log_test_emulate_pin_flags; fi\n' >>"$tmp/log-paths.sh"
 for rootpxe_test_funcs_copy in "$tmp/funcs.sh" "$tmp/legacy-funcs.sh"; do
@@ -1788,12 +1791,12 @@ must_have "$overlay/usr/share/pxeos/lib/funcs.sh" '[WARN]  Disk permission not c
 must_have "$overlay/usr/share/pxeos/lib/funcs.sh" '[WARN]  Error report failed. Retrying in 5s.'
 must_have "$overlay/usr/share/pxeos/lib/funcs.sh" '[WARN]  Error report not confirmed (HTTP $http_status). Retrying in 5s.'
 must_have "$overlay/usr/share/pxeos/lib/funcs.sh" '[WARN]  Error report rejected (HTTP $http_status): $response_reason. Retrying in 5s.'
-must_have "$overlay/usr/share/pxeos/lib/funcs.sh" "rootpxe_console_message ERROR 'Task paused. Error reported to RootPXE.'"
+must_have "$overlay/usr/share/pxeos/lib/funcs.sh" "rootpxe_console_message ERROR 'Error reported to RootPXE.'"
 must_have "$overlay/usr/share/pxeos/lib/funcs.sh" "rootpxe_console_message INFO 'Select Retry in the web UI to resume.'"
-must_have "$overlay/usr/share/pxeos/lib/funcs.sh" 'rootpxe_console_message INFO "Timeout: ${rootpxe_failure_wait_sec}s from first failure. Timeout action: $rootpxe_failure_action."'
-must_have "$overlay/usr/share/pxeos/lib/funcs.sh" 'rootpxe_console_message WARN "Wait timed out. Timeout action: $rootpxe_failure_action."'
+must_have "$overlay/usr/share/pxeos/lib/funcs.sh" 'rootpxe_console_message INFO "Timeout: ${rootpxe_failure_wait_sec}s from first failure. $timeout_message"'
+must_have "$overlay/usr/share/pxeos/lib/funcs.sh" 'rootpxe_console_message WARN "Wait timed out. $timeout_message"'
 must_have "$overlay/usr/share/pxeos/lib/funcs.sh" "rootpxe_console_message INFO 'Retry requested. Resuming task.'"
-must_have "$overlay/usr/share/pxeos/lib/funcs.sh" "rootpxe_console_message INFO 'Task deleted or aborted. Stopping PXEOS.'"
+must_have "$overlay/usr/share/pxeos/lib/funcs.sh" "rootpxe_console_message INFO 'The failed task changed. Its timeout action was cancelled.'"
 must_have "$overlay/usr/share/pxeos/lib/funcs.sh" 'rootpxe_task_console_failure ERROR "$safe_str"'
 must_have "$overlay/usr/share/pxeos/lib/funcs.sh" 'rootpxe_task_console_failure WARN "$str"'
 must_have "$overlay/usr/share/pxeos/lib/funcs.sh" '[WARN]  System will reboot in 60s.'
@@ -1869,7 +1872,7 @@ for line in \
     '[WARN]  Error report failed. Retrying in 5s.' \
     '[WARN]  Error report not confirmed (HTTP 500). Retrying in 5s.' \
     '[WARN]  Error report rejected (HTTP 409): server rejected. Retrying in 5s.' \
-    '[ERROR] Task paused. Error reported to RootPXE.' \
+    '[ERROR] Error reported to RootPXE.' \
     '[ERROR] Mock failure details token=[REDACTED]' \
     '[WARN]  Mock warning details' \
     '[INFO]  PXEOS version: Release-261014-0101-1234-2' \
@@ -1879,7 +1882,7 @@ for line in \
     '[INFO]  Timeout: 3600s from first failure. Timeout action: shutdown.' \
     '[WARN]  Wait timed out. Timeout action: shutdown.' \
     '[INFO]  Retry requested. Resuming task.' \
-    '[INFO]  Task deleted or aborted. Stopping PXEOS.'; do
+    '[INFO]  The failed task changed. Its timeout action was cancelled.'; do
     must_fit "$line"
 done
 

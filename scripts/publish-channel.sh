@@ -14,11 +14,11 @@ resource_dir=''
 gh_bin=${GH_BIN:-gh}
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        --repo) repo=${2-}; shift 2 ;;
-        --channel) channel=${2-}; shift 2 ;;
-        --target) target=${2-}; shift 2 ;;
-        --manifest) manifest=${2-}; shift 2 ;;
-        --resource-dir) resource_dir=${2-}; shift 2 ;;
+        --repo) [[ $# -ge 2 ]] || { echo "missing value for $1" >&2; exit 2; }; repo=$2; shift 2 ;;
+        --channel) [[ $# -ge 2 ]] || { echo "missing value for $1" >&2; exit 2; }; channel=$2; shift 2 ;;
+        --target) [[ $# -ge 2 ]] || { echo "missing value for $1" >&2; exit 2; }; target=$2; shift 2 ;;
+        --manifest) [[ $# -ge 2 ]] || { echo "missing value for $1" >&2; exit 2; }; manifest=$2; shift 2 ;;
+        --resource-dir) [[ $# -ge 2 ]] || { echo "missing value for $1" >&2; exit 2; }; resource_dir=$2; shift 2 ;;
         *) usage; exit 2 ;;
     esac
 done
@@ -151,7 +151,7 @@ trap 'rm -f "$error_file"' EXIT
 # 所有读取都在移动 mutable ref 前完成。仅 HTTP 404 可按首次创建处理。
 if "$gh_bin" api "$ref_endpoint" >/dev/null 2>"$error_file"; then
     ref_exists=true
-elif grep -q 'HTTP 404' "$error_file"; then
+elif grep -Eq '(^|[^[:alnum:]_])(HTTP 404|status 404)([^0-9]|$)' "$error_file"; then
     ref_exists=false
 else
     cat "$error_file" >&2
@@ -164,7 +164,7 @@ if release_metadata=$("$gh_bin" api "$release_endpoint/tags/$channel" -q '(.id|t
     [[ $release_id =~ ^[0-9]+$ ]] || { echo "channel release $channel has an invalid ID" >&2; exit 1; }
     [[ $immutable == false ]] || { echo "channel release $channel is immutable" >&2; exit 1; }
     release_exists=true
-elif grep -q 'HTTP 404' "$error_file"; then
+elif grep -Eq '(^|[^[:alnum:]_])(HTTP 404|status 404)([^0-9]|$)' "$error_file"; then
     release_exists=false
 else
     cat "$error_file" >&2

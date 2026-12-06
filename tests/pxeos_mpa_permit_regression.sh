@@ -28,6 +28,8 @@ cp "$(dirname "$funcs")/capture-direct.sh" "$tmp/capture-direct.sh"
 cp "$(dirname "$funcs")/cloud-init.sh" "$tmp/cloud-init.sh"
 cp "$(dirname "$funcs")/linux-hostname.sh" "$tmp/linux-hostname.sh"
 cp "$(dirname "$funcs")/uefi-boot.sh" "$tmp/uefi-boot.sh"
+cp "$(dirname "$funcs")/disk-health.sh" "$tmp/disk-health.sh"
+cp "$(dirname "$funcs")/hardware-inventory.sh" "$tmp/hardware-inventory.sh"
 download_functions="$tmp/download-functions.sh"
 awk '/^preparePartitions\(\)/,/^findHDDInfo([[:blank:]]|$)/{ if ($0 ~ /^findHDDInfo([[:blank:]]|$)/) exit; print }' "$download" >"$download_functions"
 set +u; source "$test_funcs"; set -u

@@ -3637,7 +3637,7 @@ rootpxe_failure_remaining() {
 
 rootpxe_error_report() {
     rootpxe_error_report_response=''
-    local message code="${2:-PXEOS_ERROR}" api="${pxeapi:-$web}" response='' raw_response http_status response_reason reason_line stage='' stage_count=0 stage_invalid=0 stage_match stage_remainder stage_value remaining request_timeout
+    local message code="${2:-PXEOS_ERROR}" api="${pxeapi:-${web:-}}" response='' raw_response http_status response_reason reason_line stage='' stage_count=0 stage_invalid=0 stage_match stage_remainder stage_value remaining request_timeout
     local -a error_args
     rootpxe_require_task_context || return 1
     [[ -n $api ]] || return 1
@@ -3720,7 +3720,7 @@ rootpxe_error_wait_for_retry() {
     # exec below does not run EXIT traps; stop the old sampler before any
     # error reporting, polling or admission of an administrator retry.
     killStatusReporter
-    local response=${4:-} status remaining request_timeout report_confirmed=no api="${pxeapi:-$web}" timeout_message
+    local response=${4:-} status remaining request_timeout report_confirmed=no api="${pxeapi:-${web:-}}" timeout_message
     rootpxe_failure_begin || return 1
     if [[ ${3:-} != console_shown ]]; then
         rootpxe_task_console_failure ERROR "$1"
@@ -3821,7 +3821,7 @@ rootpxe_stage() {
         msg=$(rootpxe_message_text "$msg")
     fi
     rootpxe_require_task_context || return 1
-    local api="${pxeapi:-$web}"
+    local api="${pxeapi:-${web:-}}"
     [[ -z $api ]] && return 0
     rootpxe_task_curl -ks --max-time 20 \
         --data-urlencode "taskid=$taskid" \
@@ -5219,7 +5219,7 @@ countPartTypes() {
                 ;;
         esac
     done
-    printf -v "$varVar" "$count"
+    printf -v "$varVar" '%s' "$count"
 }
 # Writes the image to the disk
 #
@@ -5246,7 +5246,10 @@ writeImage()  {
             source_cleanup_exitcode=0
             wait "$source_pid" >/dev/null 2>&1 || source_cleanup_exitcode=$?
         fi
-        [[ $progress_enabled == yes ]] && rootpxe_partclone_progress_abort >/dev/null 2>&1 || true
+        if [[ $progress_enabled == yes ]]; then
+            rootpxe_partclone_progress_abort >/dev/null 2>&1 || true
+            progress_enabled=no
+        fi
         rm -f -- /tmp/pigz1 >/dev/null 2>&1 || true
     }
     rootpxe_write_image_fail() {
@@ -6811,7 +6814,7 @@ saveGRUB() {
     #            so the comma is tossed
     local partition_table count has_grub sector_size
     partition_table=$(flock "$disk" sfdisk -d "$disk" 2>/dev/null) || return 1
-    count=$(awk '/start=[ ]*[1-9]/{print $4+0}' <<<"$partition_table" | sort -n | head -n1)
+    count=$(awk '{if (match($0, /start=[[:space:]]*[1-9][0-9]*/)) { val = substr($0, RSTART, RLENGTH); sub(/^start=[[:space:]]*/, "", val); print val }}' <<<"$partition_table" | sort -n | head -n1)
     [[ $count =~ ^[1-9][0-9]*$ ]] || return 1
     sector_size=$(blockdev --getss "$disk" 2>/dev/null || true)
     [[ $sector_size =~ ^[1-9][0-9]*$ ]] || sector_size=512
@@ -7052,7 +7055,7 @@ savePartitionTablesAndBootLoaders() {
     hasGPT "$disk"
     local have_extended_partition=0  # e.g. 0 or 1-n (extended partition count)
     local strdots=""
-    [[ $hasgpt -eq 0 ]] && have_extended_partition=$(flock $disk sfdisk -l $disk 2>/dev/null | egrep "^${disk}.* (Extended|W95 Ext'd \(LBA\))$" | wc -l)
+    [[ $hasgpt -eq 0 ]] && have_extended_partition=$(flock "$disk" sfdisk -l "$disk" 2>/dev/null | grep -E "^${disk}.* (Extended|W95 Ext'd \(LBA\)|Linux extended)$" | wc -l)
     runPartprobe "$disk"
     case $hasgpt in
         0)

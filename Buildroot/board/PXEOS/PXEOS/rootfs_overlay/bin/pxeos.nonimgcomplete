@@ -4,7 +4,7 @@ rootpxe_console_message INFO 'Task complete.'
 rootpxe_api="${pxeapi:-$web}"
 count=0
 res=""
-sysuuid=$(dmidecode -s system-uuid)
+sysuuid=$(dmidecode -s system-uuid 2>/dev/null || true)
 sysuuid=${sysuuid,,}
 dots "Updating Database"
 if [[ -z $taskid ]]; then
@@ -15,7 +15,7 @@ if [[ -z $taskid ]]; then
 fi
 rootpxe_require_task_context || handleError "RootPXE: invalid task context ($0)"
 while true; do
-    res=$(rootpxe_task_curl -ks \
+    res=$(rootpxe_task_curl -ks --connect-timeout 10 --max-time 30 \
         --data-urlencode "taskid=${taskid}" \
         --data-urlencode "token=$task_token" \
         --data-urlencode "sysuuid=${sysuuid}" \

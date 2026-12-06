@@ -108,8 +108,8 @@ download_tar_xz() (
         return 1
     fi
 
-    if [[ -d $archive_path ]]; then
-        echo "Source archive path is a directory, refusing to replace it: $archive_path" >&2
+    if [[ -d $archive_path || -L $archive_path || ( -e $archive_path && ! -f $archive_path ) ]]; then
+        echo "Source archive path is not a regular file, refusing to replace it: $archive_path" >&2
         return 1
     fi
 
@@ -132,7 +132,8 @@ download_tar_xz() (
         if wget --timeout=30 --tries=3 --waitretry=2 --retry-connrefused \
             --retry-on-http-error=429,500,502,503,504 -O "$temporary_path" "$url"; then
             if archive_is_valid_tar_xz "$temporary_path"; then
-                if mv -f -- "$temporary_path" "$archive_path"; then
+                if mv -fT -- "$temporary_path" "$archive_path"; then
+                    temporary_path=''
                     echo "Downloaded and verified source archive: $archive_path"
                     return 0
                 fi

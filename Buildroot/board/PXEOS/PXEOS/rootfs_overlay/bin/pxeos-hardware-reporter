@@ -14,7 +14,10 @@ wake=no
 trap 'wake=yes' USR1
 printf '%s\n' "$$" >"$state/pid"
 api=''
-for arg in $(cat /proc/cmdline); do case $arg in pxeapi=*) api=${arg#*=};; web=*) [[ -n $api ]] || api=${arg#*=};; esac; done
+while IFS= read -r arg; do
+    [[ -n $arg ]] || continue
+    case $arg in pxeapi=*) api=${arg#*=};; web=*) [[ -n $api ]] || api=${arg#*=};; esac
+done < <(tr '\0 ' '\n\n' </proc/cmdline)
 [[ -n $api ]] || exit 1
 boot=$(cat /proc/sys/kernel/random/boot_id) || exit 1
 # The probe publishes its terminal result atomically. Its absence includes

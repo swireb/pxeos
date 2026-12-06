@@ -124,7 +124,7 @@ restoreSfdiskPartitions() {
 hasExtendedPartition() {
     local disk="$1"
     [[ -z $disk ]] && handleError "No disk passed (${FUNCNAME[0]})\n   Args Passed: $*"
-    flock $disk sfdisk -d $disk 2>/dev/null | grep -E '(Id|type)=\ *[5f]' | wc -l
+    flock "$disk" sfdisk -d "$disk" 2>/dev/null | grep -E '(Id|type)=\ *(0[xX])?(5|f|F|85)([,[:space:]]|$)' | wc -l
     [[ ! $? -eq 0 ]] && majorDebugEcho "sfdisk failed in (${FUNCNAME[0]})"
 }
 # $1 is the name of the partition device (e.g. /dev/sda3)
@@ -525,8 +525,11 @@ processSfdisk() {
     logical_sector_size=$(blockdev --getss "$disk") || handleError "PXEOS_STAGE=partition_layout CODE=LOGICAL_SECTOR_QUERY_FAILED REASON=unable_to_read_logical_sector_size"
     [[ $logical_sector_size =~ ^[0-9]+$ && $logical_sector_size -gt 0 ]] || handleError "PXEOS_STAGE=partition_layout CODE=INVALID_LOGICAL_SECTOR_SIZE REASON=$logical_sector_size"
     # --getsz is fixed at 512-byte units.  Convert before passing it to sfdisk/AWK.
-    local disk_size=$(( $(blockdev --getsz "$disk") * 512 / logical_sector_size ))
-    local minstart=$(awk -F'[ ,]+' '/start/{if ($4) print $4}' $data | sort -n | head -1)
+    local raw_sectors=""
+    raw_sectors=$(blockdev --getsz "$disk") || handleError "PXEOS_STAGE=partition_layout CODE=DISK_SECTOR_COUNT_FAILED REASON=unable_to_read_disk_sector_count"
+    [[ $raw_sectors =~ ^[0-9]+$ && $raw_sectors -gt 0 ]] || handleError "PXEOS_STAGE=partition_layout CODE=INVALID_DISK_SECTOR_COUNT REASON=$raw_sectors"
+    local disk_size=$(( raw_sectors * 512 / logical_sector_size ))
+    local minstart=$(awk -F'[ ,]+' '/start/{if ($4) print $4}' "$data" | sort -n | head -1)
     local chunksize=""
     getPartBlockSize "$disk" "chunksize"
     case $osid in
@@ -541,16 +544,22 @@ processSfdisk() {
     local sectorsize=$((512 * 512 / logical_sector_size))
     [[ $sectorsize -gt 0 ]] || sectorsize=1
     [[ -z $chunksize ]] && chunksize=$logical_sector_size
-    local awkArgs="-v SECTOR_SIZE=$sectorsize -v LOGICAL_SECTOR_SIZE=$logical_sector_size -v CHUNK_SIZE=$chunksize -v MIN_START=$minstart"
-    #local awkArgs="-v SECTOR_SIZE=$chunksize -v CHUNK_SIZE=$chunksize -v MIN_START=$minstart"
-    awkArgs="$awkArgs -v action=$action -v target=$target -v sizePos=$size"
-    awkArgs="$awkArgs -v diskSize=$disk_size"
-    [[ -n $fixed ]] && awkArgs="$awkArgs -v fixedList=$fixed"
+    local -a awkArgs=(
+        -v "SECTOR_SIZE=$sectorsize"
+        -v "LOGICAL_SECTOR_SIZE=$logical_sector_size"
+        -v "CHUNK_SIZE=$chunksize"
+        -v "MIN_START=$minstart"
+        -v "action=$action"
+        -v "target=$target"
+        -v "sizePos=$size"
+        -v "diskSize=$disk_size"
+    )
+    [[ -n $fixed ]] && awkArgs+=(-v "fixedList=$fixed")
     # process with external awk script
     if [[ -r $data ]]; then
-        /usr/share/pxeos/lib/procsfdisk.awk $awkArgs "$data" $orig
+        /usr/share/pxeos/lib/procsfdisk.awk "${awkArgs[@]}" "$data" "$orig"
     else 
-        /usr/share/pxeos/lib/procsfdisk.awk $awkArgs $orig
+        /usr/share/pxeos/lib/procsfdisk.awk "${awkArgs[@]}" "$orig"
     fi
 }
 #

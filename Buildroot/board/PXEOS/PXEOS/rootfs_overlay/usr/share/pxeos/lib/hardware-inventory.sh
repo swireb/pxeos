@@ -10,7 +10,7 @@ rootpxe_hardware_probe() {
 rootpxe_hardware_sysfs_field() {
     local file="$1" value=
     [[ -r $file ]] || return 0
-    IFS= read -r value <"$file" 2>/dev/null || return 0
+    IFS= read -r value <"$file" 2>/dev/null || [[ -n $value ]] || return 0
     value=${value//$'\t'/ }
     value=${value//$'\r'/ }
     printf '%s' "$value"
@@ -77,7 +77,8 @@ rootpxe_hardware_pci_paths() {
         case $class in 0x02*|0x03*) ;; *) continue ;; esac
         physical=$(readlink -f "$device") || continue
         IFS=/ read -r -a parts <<<"$physical"
-        printf '%s' "${device##*/}"
+        local dev_addr=${device##*/}
+        printf '%s' "${dev_addr,,}"
         for part in "${parts[@]}"; do
             if [[ $part =~ ^[0-9a-fA-F]{4}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}\.[0-7]$ ]]; then
                 printf '\t%s' "${part,,}"
@@ -138,9 +139,13 @@ rootpxe_collect_hardware_inventory() (
     rootpxe_hardware_cpu_topology "$sys" >"$temporary/cpus"
     rootpxe_hardware_network_interfaces "$sys" >"$temporary/nics"
     rootpxe_hardware_pci_paths "$sys" >"$temporary/pci"
+    local slot_addr=
     for slot in "$sys"/bus/pci/slots/*/address; do
         if [[ -r $slot ]]; then
-            cat "$slot"
+            slot_addr=$(rootpxe_hardware_sysfs_field "$slot")
+            if [[ -n $slot_addr ]]; then
+                printf '%s\n' "$slot_addr"
+            fi
         fi
     done >"$temporary/slots"
     [[ -r $cpuinfo ]] || cpuinfo=/dev/null

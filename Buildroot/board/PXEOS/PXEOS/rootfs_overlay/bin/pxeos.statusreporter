@@ -4,7 +4,7 @@
 # A trapped termination waits for the current bounded foreground HTTP request
 # to return before exiting, so killStatusReporter/wait is a real handoff.
 trap 'exit 0' INT TERM
-sysuuid=$(dmidecode -s system-uuid)
+sysuuid=$(dmidecode -s system-uuid 2>/dev/null || true)
 sysuuid=${sysuuid,,}
 oIFS=$IFS
 IFS=$'\n'

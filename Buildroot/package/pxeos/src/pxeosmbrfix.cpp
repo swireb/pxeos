@@ -8,6 +8,8 @@ int main(int argc, char* argv[])
 {
     string strLine;
     int intLineCnt = 0;
+    bool fixed28 = false;
+    bool fixed29 = false;
     string strWriteBack = "";
 
     if ( argc != 3 )
@@ -60,6 +62,7 @@ int main(int argc, char* argv[])
                         strLine[i] = '0';
                     strLine[hexStart + 37] = '2';
                     strLine[hexStart + 38] = '0';
+                    fixed28 = true;
                 }
                 else
                 {
@@ -74,11 +77,17 @@ int main(int argc, char* argv[])
                         strLine[i] = '0';
 
                     strLine[hexStart + 18] = '8';
+                    fixed29 = true;
                 }
             }
             strWriteBack += strLine;
             strWriteBack += "\n";
         }
+    }
+    if ( inFile.bad() || !fixed28 || !fixed29 )
+    {
+        cout << " Incomplete or unreadable xxd input." << endl;
+        return 1;
     }
     outFile << strWriteBack;
     outFile.flush();

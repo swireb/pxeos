@@ -8,9 +8,9 @@ fallback_tag=''
 gh_bin=${GH_BIN:-gh}
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        --repo) repo=${2-}; shift 2 ;;
-        --tag) tag=${2-}; shift 2 ;;
-        --fallback-tag) fallback_tag=${2-}; shift 2 ;;
+        --repo) [[ $# -ge 2 ]] || { echo "missing value for $1" >&2; exit 2; }; repo=$2; shift 2 ;;
+        --tag) [[ $# -ge 2 ]] || { echo "missing value for $1" >&2; exit 2; }; tag=$2; shift 2 ;;
+        --fallback-tag) [[ $# -ge 2 ]] || { echo "missing value for $1" >&2; exit 2; }; fallback_tag=$2; shift 2 ;;
         *) echo "usage: $0 --repo OWNER/REPO --tag HISTORICAL_TAG [--fallback-tag FALLBACK_TAG]" >&2; exit 2 ;;
     esac
 done

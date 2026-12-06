@@ -116,14 +116,15 @@ ifaces="$p_ifaces $o_ifaces"
 for iface in $ifaces; do
     pxeos_network_status_begin "Starting interface $iface and waiting for link"
     echo -e "auto $iface\niface $iface inet dhcp\n\n" >> /etc/network/interfaces
-    /sbin/ip link set $iface up
+    /sbin/ip link set dev "$iface" up
 
     # Wait till the interface is fully up and ready (spanning tree)
     timeout=0
     linkstate=0
     until [[ $linkstate -eq 1 || $timeout -ge 35 ]]; do
         let timeout+=1
-        linkstate=$(/bin/cat /sys/class/net/$iface/carrier)
+        linkstate=$(/bin/cat "/sys/class/net/$iface/carrier" 2>/dev/null) || linkstate=0
+        [[ $linkstate =~ ^[01]$ ]] || linkstate=0
         [[ $linkstate -eq 0 ]] && sleep 1 || break
     done
     if [[ $linkstate -eq 0 ]]; then
@@ -149,13 +150,13 @@ for iface in $ifaces; do
         # NOTE: the link to web is kind of important, just
         # exiting on dhcp request is not sufficient.
         if [[ $ustat -eq 0 && $cstat -eq 0 ]]; then
-            mac_curr=$(ip link show $iface | awk '/ether/ {print tolower($2)}')
-            if [[ ! -z $setmacto ]]; then
-                mac_sett=$(echo "$setmacto" | awk '{print tolower($1)}')
-                if [[ "x$mac_curr" != "x$mac_sett" ]]; then
-                    ip link set dev $iface down
-                    ip link set dev $iface address $mac_sett
-                    ip link set dev $iface up
+            mac_curr=$(ip link show "$iface" | awk '/ether/ {print tolower($2)}')
+            if [[ -n $setmacto ]]; then
+                mac_sett=$(awk '{print tolower($1)}' <<<"$setmacto")
+                if [[ $mac_sett =~ ^([0-9a-f]{2}:){5}[0-9a-f]{2}$ && "x$mac_curr" != "x$mac_sett" ]]; then
+                    ip link set dev "$iface" down
+                    ip link set dev "$iface" address "$mac_sett"
+                    ip link set dev "$iface" up
                     pxeos_network_acquire_dhcp "$iface"
                     ustat="$?"
                     cstat=1

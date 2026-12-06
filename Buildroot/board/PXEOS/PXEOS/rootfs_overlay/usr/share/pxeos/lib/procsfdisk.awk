@@ -88,12 +88,16 @@ function validate_mbr_ebr_layout(partition_names, partitions, pName, p_number, p
             printf("ERROR: logical partition is outside its extended container or lacks EBR reservation.\n") > "/dev/stderr";
             return 1;
         }
+        if (p_start in starts) {
+            printf("ERROR: logical partitions overlap or lack EBR reservation.\n") > "/dev/stderr";
+            return 1;
+        }
         starts[p_start] = pName;
     }
     asorti(starts, ordered, "@ind_num_asc");
     prev_end = 0;
     for (i = 1; i <= length(ordered); i++) {
-        pName = ordered[i];
+        pName = starts[ordered[i]];
         current_start = int(partitions[pName, "start"]);
         if (prev_end > 0 && current_start < prev_end + 2) {
             printf("ERROR: logical partitions overlap or lack EBR reservation.\n") > "/dev/stderr";
@@ -168,7 +172,7 @@ function check_overlap(partition_names, partitions, new_part_name, new_start, ne
     # Used for extended volumes (logical disks)
     extended_margin = 2;
     # Set new_type variable. (Partition Type -- extended, ntfs, ext4, etc...)
-    new_type = int(partitions[new_part_name, "type"]);
+    new_type = partitions[new_part_name, "type"];
     # Set new_start
     new_start = int(new_start);
     # Set new_size
@@ -484,7 +488,7 @@ function move_partition(partition_names, partitions, args, pName, new_start, new
 # ordered_starts is locally scoped
 # old_sorted_in is locally scoped
 # curr_start is locally scoped
-function fill_disk(partition_names, partitions, args, n, fixed_partitions, original_variable, original_fixed, new_variable, extended_margin, pName, p_type, p_number, p_size, p_minsize, i, partition_starts, ordered_starts, old_sorted_in, curr_start, disk_end, ext_name, logical_count, logical_end) {
+function fill_disk(partition_names, partitions, args, n, fixed_partitions, original_variable, original_fixed, new_variable, extended_margin, pName, p_type, p_number, p_size, p_minsize, i, partition_starts, ordered_starts, old_sorted_in, curr_start, disk_end, ext_name, logical_count, logical_end, max_logical_end) {
     # Never normalise a corrupt source table into something that looks safe.
     if (validate_mbr_ebr_layout(partition_names, partitions) != 0) return 1;
     if (check_all_partitions(partition_names, partitions) != 0) return 1;
@@ -722,11 +726,15 @@ function fill_disk(partition_names, partitions, args, n, fixed_partitions, origi
     # Set our lastlba
     if (ext_name != "") {
         logical_end = 0;
+        max_logical_end = 0;
         for (pName in partition_names) {
             if (int(partitions[pName, "number"]) > 4) {
                 logical_end = int(partitions[pName, "start"]) + int(partitions[pName, "size"]);
-                if (logical_end > int(partitions[ext_name, "start"])) partitions[ext_name, "size"] = logical_end - int(partitions[ext_name, "start"]);
+                if (logical_end > max_logical_end) max_logical_end = logical_end;
             }
+        }
+        if (max_logical_end > int(partitions[ext_name, "start"])) {
+            partitions[ext_name, "size"] = max_logical_end - int(partitions[ext_name, "start"]);
         }
     }
     if (firstlba) {

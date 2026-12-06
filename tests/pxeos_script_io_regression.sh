@@ -244,10 +244,10 @@ test_error_json_types() {
         local calls=0
         [[ ! -f $tmp/http-calls ]] || calls=$(cat "$tmp/http-calls")
         printf '%s' "$((calls+1))" >"$tmp/http-calls"
-        if [[ $* == *'/error' ]]; then printf ' { "accepted" : true, "waitSec" : 60, "failureAction" : "shutdown" }\n200'; else printf '{ "status" : "cancelled" }'; fi
+        if [[ $* == *'/error' ]]; then printf ' { "accepted" : true, "waitSec" : 60, "failureAction" : "shutdown" }\n200'; else printf '{ "status" : "cancelled" }\n200'; fi
     }
     ( rootpxe_error_wait_for_retry fixture CODE console_shown ) >/dev/null 2>&1 || status=$?
-    [[ $status == 2 && ! -e $tmp/slept && $(cat "$tmp/failure_action") == shutdown ]] || fail 'spaced typed JSON not accepted/parsed' || return 1
+    [[ $status == 75 && ! -e $tmp/slept && $(cat "$tmp/failure_action") == shutdown ]] || fail 'spaced typed JSON not accepted/parsed' || return 1
     # A string accepted flag cannot replace the checkin failure policy.
     rm -f "$tmp/failure_action" "$tmp/slept"
     curl() { task_http_test_decode_curl_args "$@"; set -- "${task_http_test_curl_args[@]}"; printf '{"accepted":"true","waitSec":60,"failureAction":"shutdown"}\n200'; }

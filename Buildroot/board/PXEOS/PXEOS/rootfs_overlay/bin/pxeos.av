@@ -200,6 +200,7 @@ for disk in $disks; do
             *)
                 echo "Failed"
                 debugPause
+                cd / >/dev/null 2>&1 || true
                 umount /clamavscan >/dev/null 2>&1
                 continue
                 ;;
@@ -220,6 +221,7 @@ rootpxe_console_message INFO "Scanning partition $part."
             *)
                 echo "Failed"
                 debugPause
+                cd / >/dev/null 2>&1 || true
                 umount /clamavscan >/dev/null 2>&1
                 continue
                 ;;
@@ -229,11 +231,12 @@ rootpxe_console_message INFO "Scanning partition $part."
         dots "Scanning"
         start=$(date +%s)
         if ! pxeos_av_scan_prepare; then
+            cd / >/dev/null 2>&1 || true
             umount /clamavscan >/dev/null 2>&1
             continue
         fi
         scan_log=$pxeos_av_scan_log
-        clamscan -r --tempdir=/clamavscan/pxeos/tmp $action --log=$scan_log --no-summary --exclude-dir=/clamavscan/pxeos/*
+        clamscan -r --tempdir=/clamavscan/pxeos/tmp ${action:+"$action"} --log="$scan_log" --no-summary --exclude-dir='/clamavscan/pxeos/*'
         scan_rc=$?
         case $scan_rc in
             0)
@@ -242,6 +245,7 @@ rootpxe_console_message INFO 'Scan complete. Processing the log file.'
             *)
                 echo "Failed"
                 debugPause
+                cd / >/dev/null 2>&1 || true
                 umount /clamavscan
                 pxeos_av_diag_finish "$pxeos_av_scan_log" "clamav_scan:exit=$scan_rc" >/dev/null || true
                 cur=$(date +%s)
@@ -257,6 +261,7 @@ rootpxe_console_message INFO 'Trying the next partition.'
         cnt=$(pxeos_av_found_lines "$scan_log" | grep -c . || true)
         rootpxe_console_message INFO "Infected files: $cnt."
         pxeos_av_diag_finish "$pxeos_av_scan_log" clamav_scan:exit=0 >/dev/null || true
+        cd / >/dev/null 2>&1 || true
         umount /clamavscan >/dev/null 2>&1
     done
 done

@@ -133,6 +133,8 @@ rootpxe_capture_single_disk() {
 beginUpload() {
     local capture_exitcode=0
     local writer_exitcode=0
+    local progress_decoder_exitcode=0
+    local disk_bytes=""
     case $imgType in
         [Nn])
 			rootpxe_capture_single_disk
@@ -165,7 +167,7 @@ beginUpload() {
                 debugPause
                 rootpxe_console_message INFO 'Saving disk size, partition table, and boot loader information.'
                 debugPause
-                local disk_bytes=""
+                disk_bytes=""
                 disk_bytes=$(blockdev --getsize64 "$disk" 2>/dev/null) || handleError "PXEOS_STAGE=capture CODE=CAPTURE_DISK_SIZE_FAILED REASON=unable_to_read_disk_size"
                 [[ $disk_bytes =~ ^[1-9][0-9]*$ ]] || handleError "PXEOS_STAGE=capture CODE=CAPTURE_DISK_SIZE_FAILED REASON=unable_to_read_disk_size"
                 printf '%s:%s\n' "$disk_number" "$disk_bytes" > "${imagePath}/d${disk_number}.size" || handleError "PXEOS_STAGE=capture CODE=CAPTURE_DISK_SIZE_FAILED REASON=unable_to_write_disk_size"

@@ -27,7 +27,7 @@ Usage() {
     echo -e "\t\t-h --help -? Display this message."
     exit 0
 }
-[[ -n "$arch" ]] && unset "$arch"
+unset arch
 
 shortopts="?hkfnia:p:v"
 longopts="help,kernel-only,filesystem-only,noconfirm,install-dep,arch:,path:,verbose,fs-download-only,server-version:"
@@ -73,10 +73,13 @@ while :; do
             ;;
         -a | --arch)
             arch=$2
-            if ! echo "${ARCHITECTURES[@]}" | grep -w "$arch" >/dev/null; then
-                echo "Error: Invalid architecture specified. Valid options are: $PIPE_JOINED_ARCHITECTURES"
-                Usage
-            fi
+            case "$arch" in
+                x64|x86|arm64) ;;
+                *)
+                    echo "Error: Invalid architecture specified. Valid options are: $PIPE_JOINED_ARCHITECTURES" >&2
+                    exit 2
+                    ;;
+            esac
             shift 2
             ;;
         -p | --path)
@@ -469,6 +472,8 @@ function buildFilesystem() {
                 ;;
         esac
     else
+        PING_LOOP_PID=""
+        trap '[[ -n ${PING_LOOP_PID:-} ]] && kill "$PING_LOOP_PID" 2>/dev/null || true' EXIT INT TERM
         bash -c "while true; do echo \$(date) - building ...; sleep 30s; done" &
         PING_LOOP_PID=$!
         case "${arch}" in
@@ -489,7 +494,10 @@ function buildFilesystem() {
                 status=$?
                 ;;
         esac
-        kill $PING_LOOP_PID
+        kill "$PING_LOOP_PID" 2>/dev/null || true
+        wait "$PING_LOOP_PID" 2>/dev/null || true
+        PING_LOOP_PID=""
+        trap - EXIT INT TERM
     fi
 
     [[ $status -gt 0 ]] && tail "buildroot$arch.log" && exit $status
@@ -542,17 +550,17 @@ function buildKernel() {
 
     if [[ ! -d linux-firmware ]]; then
         dots "Cloning Linux firmware repository"
-        git clone git://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git >/dev/null 2>&1
+        git clone https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git >/dev/null 2>&1 || return 1
         echo "Done"
     else
         dots "Updating Linux firmware repository"
         cd linux-firmware || { echo "Couldn't change directory to linux-firmware"; exit 1; }
-        git pull --rebase >/dev/null 2>&1
+        git pull --rebase >/dev/null 2>&1 || return 1
         cd ..
         echo "Done"
     fi
     dots "Copying firmware files"
-    cp -r linux-firmware "kernelsource$arch/"
+    cp -r linux-firmware "kernelsource$arch/" || return 1
     echo "Done"
 
     dots "Preparing kernel source"
@@ -640,7 +648,7 @@ function addKernelPackages() {
     local source_kernel_package_dir="$PROJECT_DIRECTORY/KernelPackages"
     local target_kernel_dir="$buildPath/kernelsource$arch"
 
-    find "$source_kernel_package_dir" -type f | while read -r source_file; do
+    find "$source_kernel_package_dir" -type f -print0 | while IFS= read -r -d '' source_file; do
         # Get the relative path from the package directory to the source file
         local relative_path="${source_file#"$source_kernel_package_dir"/}"
 
@@ -649,15 +657,15 @@ function addKernelPackages() {
         local destination_dir
         destination_dir="$(dirname "$destination_file")"
 
-        mkdir -p "$destination_dir"
+        mkdir -p "$destination_dir" || return 1
 
         # Append if the destination file exists, otherwise copy
         if [[ -e "$destination_file" ]]; then
-            cat "$source_file" >> "$destination_file"
+            cat "$source_file" >> "$destination_file" || return 1
         else
-            cp "$source_file" "$destination_file"
+            cp "$source_file" "$destination_file" || return 1
         fi
-    done
+    done || return 1
 }
 
 

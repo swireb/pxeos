@@ -1,12 +1,13 @@
 #!/bin/bash
 . /usr/share/pxeos/lib/funcs.sh || exit 1
-for arg in $(cat /proc/cmdline | tr -d \\0); do
+while IFS= read -r arg; do
+    [[ -n $arg ]] || continue
     case $arg in
         initsh)
             ash -i
             ;;
     esac
-done
+done < <(tr '\0 ' '\n\n' </proc/cmdline)
 clearScreen
 displayBanner
 mac=$(getMACAddresses)
@@ -83,17 +84,18 @@ while :; do
             5)
                 clearScreen
                 rootpxe_console_message INFO 'Ping a host:'
-                regex='(https?|ftp|file)://[-A-Za-z0-9\+&@#/%?=~_|!:,.;]*[-A-Za-z0-9\+&@#/%=~_|]'
+                regex='^([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*|[0-9]{1,3}(\.[0-9]{1,3}){3}|[0-9A-Fa-f:]+)$'
                 while [[ -z $phost ]]; do
                     rootpxe_console_prompt INFO 'Enter host to ping: '
-                    read phost
-                    phost=$(echo $phost)
-                    if [[ -z $phost || $phost =~ $regex ]]; then
+                    IFS= read -r phost
+                    phost=${phost#"${phost%%[![:space:]]*}"}
+                    phost=${phost%"${phost##*[![:space:]]}"}
+                    if [[ -z $phost || $phost == -* || ! $phost =~ $regex ]]; then
                         phost=""
                         rootpxe_console_message WARN 'Invalid entry. Please try again.'
                     fi
                 done
-                ping -c 4 $phost
+                ping -c 4 -- "$phost"
                 unset phost
                 wait_enter
                 ;;
