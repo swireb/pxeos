@@ -8,9 +8,27 @@ fi
 dots "Checking mounted file system"
 [[ -n ${rootpxe_storage_workspace:-} && -f $rootpxe_storage_workspace/preflight.json ]] || handleError "PXEOS_STAGE=storage CODE=STORAGE_PREFLIGHT_REQUIRED"
 if [[ ${type:-} == up ]]; then
-    rootpxe_storage_prepare_capture || handleError "PXEOS_STAGE=storage CODE=STORAGE_WRITE_PREPARE_FAILED"
+    if declare -F rootpxe_storage_clear_last_reason >/dev/null 2>&1; then
+        rootpxe_storage_clear_last_reason >/dev/null 2>&1 || true
+    fi
+    if ! rootpxe_storage_prepare_capture; then
+        reason=''
+        if declare -F rootpxe_storage_last_reason >/dev/null 2>&1; then
+            reason=$(rootpxe_storage_last_reason 2>/dev/null) || reason=''
+        fi
+        handleError "PXEOS_STAGE=storage CODE=STORAGE_WRITE_PREPARE_FAILED${reason:+ REASON=$reason}"
+    fi
 elif [[ ${type:-} == down ]]; then
-    rootpxe_storage_load_shadow || handleError "PXEOS_STAGE=storage CODE=STORAGE_READ_PREPARE_FAILED"
+    if declare -F rootpxe_storage_clear_last_reason >/dev/null 2>&1; then
+        rootpxe_storage_clear_last_reason >/dev/null 2>&1 || true
+    fi
+    if ! rootpxe_storage_load_shadow; then
+        reason=''
+        if declare -F rootpxe_storage_last_reason >/dev/null 2>&1; then
+            reason=$(rootpxe_storage_last_reason 2>/dev/null) || reason=''
+        fi
+        handleError "PXEOS_STAGE=storage CODE=STORAGE_READ_PREPARE_FAILED${reason:+ REASON=$reason}"
+    fi
 else
     handleError "PXEOS_STAGE=storage CODE=STORAGE_TASK_TYPE_INVALID"
 fi

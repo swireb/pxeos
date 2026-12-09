@@ -10,6 +10,8 @@ fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 task_log_test_load_helpers "$lib/funcs.sh"
 . "$root/tests/task-http-test-support.sh"
 . "${ROOTPXE_STORAGE_DIAGNOSTIC_LIBRARY:-$lib/storage-io.sh}"
+rootpxe_storage_workspace="$tmp/ws"
+mkdir -p "$rootpxe_storage_workspace"
 rootpxe_task_log_initialize
 log=$(rootpxe_task_log_path)
 taskid=41 task_token=diagnostic-private-token mac=aabbccddeeff progress_attempt=2
@@ -48,6 +50,8 @@ status=0
 rootpxe_storage_call preflight >"$tmp/reserved-port-output" 2>"$tmp/reserved-port-console" || status=$?
 [[ $status == 1 && ! -s $tmp/reserved-port-output ]] || fail 'reserved-port rejection changed return'
 grep -Fq 'endpoint=preflight HTTP 409 reasonCode=STORAGE_PREFLIGHT_TARGET_INSPECT_FAILED error=本机 NFS 保留源端口繁忙，请稍后重试' "$log" || fail 'reserved-port diagnostic missing'
+[[ $(cat "$rootpxe_storage_workspace/last-rejection-reason" 2>/dev/null) == 'storage_nfs_reserved_port_busy' ]] || fail 'reserved-port rejection reason file mismatch'
+[[ $(rootpxe_storage_last_reason) == 'storage_nfs_reserved_port_busy' ]] || fail 'rootpxe_storage_last_reason mismatch'
 
 # Callers frequently discard stdout. Failure details must still reach the
 # existing task log and stderr without changing the nonzero return.
@@ -74,12 +78,14 @@ status=0
 output=$(rootpxe_storage_call preflight 2>>"$tmp/unsafe-console") || status=$?
 [[ $status == 1 && -z $output ]] || fail 'multiple successful JSON documents accepted'
 
+rootpxe_storage_clear_last_reason
 TASK_HTTP_TEST_STATUS=409
 MOCK_RESPONSE='{"error":"unknown-private-error","reasonCode":"STORAGE_REJECTED\u001b"}'
 event='{"event":"result\nprivate-phase","operation":"private-operation","sequence":"9\nprivate-sequence","path":"private-path"}'
 status=0
 rootpxe_storage_call publish-checkpoint --data-urlencode "event=$event" >/dev/null 2>>"$tmp/unsafe-console" || status=$?
 [[ $status == 1 ]] || fail 'unsafe checkpoint diagnostic changed failure'
+[[ ! -e $rootpxe_storage_workspace/last-rejection-reason ]] || fail 'unknown error must not write last-rejection-reason'
 ! grep -Eq 'response-private|event-private|diagnostic-private|private_sql|private-path|html-private|json-private|malformed-private|PRIVATE_SECRET|unknown-private|private-phase|private-operation|private-sequence' "$log" "$tmp/console" "$tmp/discard-console" "$tmp/unsafe-console" || fail 'uncontrolled diagnostic leaked'
 ! LC_ALL=C grep -q $'\033' "$log" "$tmp/unsafe-console" || fail 'control character leaked'
 

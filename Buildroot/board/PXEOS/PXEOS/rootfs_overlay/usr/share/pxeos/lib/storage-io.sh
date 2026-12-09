@@ -130,6 +130,15 @@ rootpxe_storage_log_rejection() {
         '本机 NFS 保留源端口繁忙，请稍后重试') ;;
         *) safe_error='存储请求未成功，已停止本次操作' ;;
     esac
+    local rejection_reason=''
+    case $safe_error in
+        '本机 NFS 保留源端口繁忙，请稍后重试') rejection_reason=storage_nfs_reserved_port_busy ;;
+        '存储网络连接或读取失败') rejection_reason=storage_connection_failed ;;
+        '存储访问被拒绝，请检查存储访问凭证') rejection_reason=storage_access_denied ;;
+    esac
+    if [[ -n $rejection_reason && -n ${rootpxe_storage_workspace:-} && -d $rootpxe_storage_workspace && ! -L $rootpxe_storage_workspace ]]; then
+        printf '%s\n' "$rejection_reason" >"$rootpxe_storage_workspace/last-rejection-reason" 2>/dev/null || true
+    fi
     if [[ $endpoint == publish-checkpoint ]]; then
         event_context=$(jq -ers '
           if length == 1 and (.[0]|type == "object") then .[0] |
@@ -148,6 +157,25 @@ rootpxe_storage_log_rejection() {
     fi
     printf 'Storage request failed (HTTP %s). Check task log.\n' "$status" >&2
     return 0
+}
+
+rootpxe_storage_clear_last_reason() {
+    if [[ -n ${rootpxe_storage_workspace:-} ]]; then
+        rm -f -- "$rootpxe_storage_workspace/last-rejection-reason" 2>/dev/null || true
+    fi
+}
+
+rootpxe_storage_last_reason() {
+    local reason='' file="${rootpxe_storage_workspace:-}/last-rejection-reason"
+    [[ -n ${rootpxe_storage_workspace:-} && -f $file && ! -L $file ]] || return 1
+    IFS= read -r reason <"$file" 2>/dev/null || return 1
+    case $reason in
+        storage_nfs_reserved_port_busy|storage_connection_failed|storage_access_denied)
+            printf '%s\n' "$reason"
+            return 0
+            ;;
+    esac
+    return 1
 }
 
 rootpxe_storage_call() {

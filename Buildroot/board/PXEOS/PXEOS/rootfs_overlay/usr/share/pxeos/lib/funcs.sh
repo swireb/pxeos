@@ -5230,6 +5230,7 @@ writeImage()  {
     local target="$2"
     local source_pid=""
     local source_exitcode=0 source_cleanup_exitcode=''
+    local source_status_file=/tmp/rootpxe-restore-source.status source_self_status='' storage_reason=''
     local rootpxe_restore_read_target=unknown
     if [[ $target =~ ^/dev/[A-Za-z0-9_.+-]+(/[A-Za-z0-9_.+-]+)?$ && ${#target} -le 200 ]]; then
         rootpxe_restore_read_target=$target
@@ -5250,7 +5251,7 @@ writeImage()  {
             rootpxe_partclone_progress_abort >/dev/null 2>&1 || true
             progress_enabled=no
         fi
-        rm -f -- /tmp/pigz1 >/dev/null 2>&1 || true
+        rm -f -- /tmp/pigz1 "$source_status_file" >/dev/null 2>&1 || true
     }
     rootpxe_write_image_fail() {
         local reason=$1
@@ -5269,7 +5270,11 @@ writeImage()  {
         rootpxe_partition_progress_item "$rootpxe_partition_progress_restore_key" running 0 "开始写入"
         rootpxe_partition_progress_current_item "$rootpxe_partition_progress_restore_key"
     fi
-    rootpxe_storage_read_file "$file" >/tmp/pigz1 &
+    rm -f -- "$source_status_file" >/dev/null 2>&1 || true
+    if declare -F rootpxe_storage_clear_last_reason >/dev/null 2>&1; then
+        rootpxe_storage_clear_last_reason >/dev/null 2>&1 || true
+    fi
+    { rootpxe_storage_read_file "$file"; printf '%s\n' "$?" >"$source_status_file"; } >/tmp/pigz1 &
     source_pid="$!"
     local -a decoder=()
     if [[ ${PIGZ_COMP:--6} == 0 ]]; then
@@ -5283,16 +5288,34 @@ writeImage()  {
         rootpxe_console_message INFO 'Imaging with Partclone (zstd).'
     fi
     if ( set -o pipefail; "${decoder[@]}" </tmp/pigz1 | LC_ALL=C TERM="$rootpxe_partclone_progress_term" partclone.restore "${rootpxe_partclone_progress_args[@]}" -n "Storage Location $storage, Image name $img" -O "$target" -f 1 2>"$rootpxe_partclone_progress_stderr_target" ); then exitcode=0; else exitcode=$?; fi
+    if [[ -s $source_status_file ]]; then
+        IFS= read -r source_self_status <"$source_status_file" || source_self_status=''
+        [[ $source_self_status =~ ^[0-9]+$ ]] || source_self_status=''
+    fi
+    if [[ -n $source_self_status && $source_self_status -ne 0 && $source_self_status -ne 141 && $source_self_status -ne 143 ]]; then
+        if declare -F rootpxe_storage_last_reason >/dev/null 2>&1; then
+            storage_reason=$(rootpxe_storage_last_reason 2>/dev/null) || storage_reason=''
+        fi
+        rootpxe_task_log_append "PXEOS_STAGE=restore target=$rootpxe_restore_read_target source_exitcode=$source_self_status" >/dev/null 2>&1 || true
+        rootpxe_write_image_fail "PXEOS_STAGE=restore CODE=RESTORE_SOURCE_FAILED REASON=${storage_reason:-image_transport_or_storage_reader_failed}"
+    fi
     [[ $exitcode -ne 0 ]] && rootpxe_write_image_stop_local
     if [[ $progress_enabled == yes ]]; then
         rootpxe_partclone_progress_wait || progress_decoder=$?
     fi
-    if wait "$source_pid"; then
-        source_exitcode=0
-    else
-        source_exitcode=$?
+    if [[ $exitcode -eq 0 ]]; then
+        if wait "$source_pid"; then
+            source_exitcode=0
+        else
+            source_exitcode=$?
+        fi
+        if [[ -s $source_status_file ]]; then
+            IFS= read -r source_self_status <"$source_status_file" || source_self_status=''
+            [[ $source_self_status =~ ^[0-9]+$ ]] || source_self_status=''
+        fi
+        [[ -z $source_self_status ]] || source_exitcode=$source_self_status
     fi
-    rootpxe_task_log_append "PXEOS_STAGE=restore target=$rootpxe_restore_read_target source_exitcode=${source_cleanup_exitcode:-$source_exitcode}" >/dev/null 2>&1 || true
+    rootpxe_task_log_append "PXEOS_STAGE=restore target=$rootpxe_restore_read_target source_exitcode=${source_self_status:-${source_cleanup_exitcode:-$source_exitcode}}" >/dev/null 2>&1 || true
     if [[ $exitcode -ne 0 ]]; then
         rootpxe_write_image_fail "PXEOS_STAGE=restore CODE=RESTORE_PIPELINE_FAILED REASON=image_decoder_or_writer_failed"
     fi
@@ -5300,9 +5323,12 @@ writeImage()  {
         rootpxe_write_image_fail "PXEOS_STAGE=restore CODE=RESTORE_PROGRESS_FAILED REASON=partclone_stderr_decoder_failed"
     fi
     if [[ $source_exitcode -ne 0 ]]; then
-        rootpxe_write_image_fail "PXEOS_STAGE=restore CODE=RESTORE_SOURCE_FAILED REASON=image_transport_or_storage_reader_failed"
+        if declare -F rootpxe_storage_last_reason >/dev/null 2>&1; then
+            storage_reason=$(rootpxe_storage_last_reason 2>/dev/null) || storage_reason=''
+        fi
+        rootpxe_write_image_fail "PXEOS_STAGE=restore CODE=RESTORE_SOURCE_FAILED REASON=${storage_reason:-image_transport_or_storage_reader_failed}"
     fi
-    rm -rf /tmp/pigz1 >/dev/null 2>&1
+    rm -rf /tmp/pigz1 "$source_status_file" >/dev/null 2>&1
 }
 # Gets the valid restore parts. They're only
 #    valid if the partition data exists for

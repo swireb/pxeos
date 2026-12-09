@@ -364,7 +364,7 @@ pass 'savePartition blocks capture success on writer failure'
 # restore 中 decoder 非零、partclone 恰好返回 0 时，pipefail 仍必须阻止写盘流程继续。
 cat > "$tmp/bin/zstdmt" <<'EOF'
 #!/bin/sh
-cat >/dev/null
+head -c 5 >/dev/null
 exit 9
 EOF
 cat > "$tmp/bin/partclone.restore" <<'EOF'
@@ -381,7 +381,7 @@ set +e
     source "$tmp/funcs.sh" 2>/dev/null
     storage_test_pipeline_boundaries
     rootpxe_require_unused_target_disks() { :; } # 恢复 writer 使用模拟设备。
-    rootpxe_storage_read_file() { printf image; return 19; }
+    rootpxe_storage_read_file() { trap 'kill %1 2>/dev/null; exit 19' TERM; printf image; sleep 5 & wait; }
     rootpxe_task_log_append() { printf '%s\n' "$*" >>"$tmp/restore-pipeline-diagnostic"; }
     handleError() { printf '%s\n' "$1" > "${MOCK_ERROR_FILE:?}"; exit 92; }
     imgFormat=5
@@ -481,6 +481,74 @@ assert_eq "$restore_source_rc" 93 'restore 后台镜像读取失败必须升级�
 grep -Fq 'PXEOS_STAGE=restore CODE=RESTORE_SOURCE_FAILED' "$tmp/restore-source-error" || fail 'restore source 失败必须携带稳定 stage/code'
 grep -Fxq 'PXEOS_STAGE=restore target=/dev/mockp1 source_exitcode=11' "$tmp/restore-source-diagnostic" || fail 'restore source failure must log the actual source wait status'
 pass 'restore source failure is not masked by downstream success'
+
+# 上游读取失败且下游读到空流跟着失败时，必须优先报 RESTORE_SOURCE_FAILED 并保留服务端拒因。
+cat > "$tmp/bin/zstdmt" <<'EOF'
+#!/bin/sh
+cat >/dev/null
+exit 9
+EOF
+cat > "$tmp/bin/partclone.restore" <<'EOF'
+#!/bin/sh
+cat >/dev/null
+exit 0
+EOF
+chmod +x "$tmp/bin/zstdmt" "$tmp/bin/partclone.restore"
+rm -f /tmp/pigz1
+export MOCK_ERROR_FILE="$tmp/restore-source-masked-reason-error"
+set +e
+(
+    source "$tmp/funcs.sh" 2>/dev/null
+    storage_test_pipeline_boundaries
+    handleError() { printf '%s\n' "$1" > "${MOCK_ERROR_FILE:?}"; exit 94; }
+    rootpxe_require_unused_target_disks() { :; }
+    rootpxe_task_log_append() { printf '%s\n' "$*" >>"$tmp/restore-source-masked-reason-diagnostic"; }
+    rootpxe_storage_workspace="$tmp/ws-reason"
+    mkdir -p "$rootpxe_storage_workspace"
+    rootpxe_storage_read_file() {
+        mkdir -p "$rootpxe_storage_workspace"
+        printf 'storage_nfs_reserved_port_busy\n' >"$rootpxe_storage_workspace/last-rejection-reason"
+        return 1
+    }
+    imgFormat=5
+    imgLegacy=''
+    storage=mock
+    img=image
+    writeImage "$tmp/restore-image" /dev/mockp1
+)
+restore_masked_reason_rc=$?
+set -e
+rm -f /tmp/pigz1
+assert_eq "$restore_masked_reason_rc" 94 '上游失败且带拒因时必须优先升级为 RESTORE_SOURCE_FAILED'
+grep -Fq 'PXEOS_STAGE=restore CODE=RESTORE_SOURCE_FAILED REASON=storage_nfs_reserved_port_busy' "$tmp/restore-source-masked-reason-error" || fail '上游失败必须优先报 RESTORE_SOURCE_FAILED 且透传拒因'
+! grep -Fq 'source_exitcode=127' "$tmp/restore-source-masked-reason-diagnostic" || fail '不得出现二次 wait 产生的 127'
+pass 'upstream failure with rejection reason is not masked by downstream decoder'
+
+rm -f /tmp/pigz1
+export MOCK_ERROR_FILE="$tmp/restore-source-masked-plain-error"
+set +e
+(
+    source "$tmp/funcs.sh" 2>/dev/null
+    storage_test_pipeline_boundaries
+    handleError() { printf '%s\n' "$1" > "${MOCK_ERROR_FILE:?}"; exit 99; }
+    rootpxe_require_unused_target_disks() { :; }
+    rootpxe_task_log_append() { printf '%s\n' "$*" >>"$tmp/restore-source-masked-plain-diagnostic"; }
+    rootpxe_storage_workspace="$tmp/ws-plain"
+    mkdir -p "$rootpxe_storage_workspace"
+    rootpxe_storage_read_file() { return 1; }
+    imgFormat=5
+    imgLegacy=''
+    storage=mock
+    img=image
+    writeImage "$tmp/restore-image" /dev/mockp1
+)
+restore_masked_plain_rc=$?
+set -e
+rm -f /tmp/pigz1
+assert_eq "$restore_masked_plain_rc" 99 '上游无拒因文件失败时也必须优先升级为 RESTORE_SOURCE_FAILED'
+grep -Fq 'PXEOS_STAGE=restore CODE=RESTORE_SOURCE_FAILED REASON=image_transport_or_storage_reader_failed' "$tmp/restore-source-masked-plain-error" || fail '上游无拒因文件失败必须回退到默认读取错误码'
+! grep -Fq 'source_exitcode=127' "$tmp/restore-source-masked-plain-diagnostic" || fail '不得出现二次 wait 产生的 127'
+pass 'upstream failure without rejection reason is not masked by downstream decoder'
 
 printf 'PASS: PXEOS pipeline regression\n'
 )
