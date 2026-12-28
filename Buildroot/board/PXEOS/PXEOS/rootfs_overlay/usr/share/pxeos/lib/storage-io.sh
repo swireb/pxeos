@@ -135,6 +135,7 @@ rootpxe_storage_log_rejection() {
         '本机 NFS 保留源端口繁忙，请稍后重试') rejection_reason=storage_nfs_reserved_port_busy ;;
         '存储网络连接或读取失败') rejection_reason=storage_connection_failed ;;
         '存储访问被拒绝，请检查存储访问凭证') rejection_reason=storage_access_denied ;;
+        '远端文件或目录已改变') rejection_reason=storage_remote_changed ;;
     esac
     if [[ -n $rejection_reason && -n ${rootpxe_storage_workspace:-} && -d $rootpxe_storage_workspace && ! -L $rootpxe_storage_workspace ]]; then
         printf '%s\n' "$rejection_reason" >"$rootpxe_storage_workspace/last-rejection-reason" 2>/dev/null || true
@@ -170,7 +171,7 @@ rootpxe_storage_last_reason() {
     [[ -n ${rootpxe_storage_workspace:-} && -f $file && ! -L $file ]] || return 1
     IFS= read -r reason <"$file" 2>/dev/null || return 1
     case $reason in
-        storage_nfs_reserved_port_busy|storage_connection_failed|storage_access_denied)
+        storage_nfs_reserved_port_busy|storage_connection_failed|storage_access_denied|storage_remote_changed)
             printf '%s\n' "$reason"
             return 0
             ;;

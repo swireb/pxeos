@@ -43,6 +43,8 @@ grep -Fq 'HTTP 409' "$log" || fail 'command substitution lost HTTP status task l
 grep -Fq 'reasonCode=STORAGE_CHECKPOINT_RESULT_FILE_ID_MISMATCH' "$log" || fail 'controlled reason code missing'
 grep -Fq 'error=远端文件或目录已改变' "$log" || fail 'controlled Chinese error missing'
 grep -Fq 'sequence=9 phase=result operation=mkdir-owned' "$log" || fail 'actual checkpoint context missing'
+[[ $(cat "$rootpxe_storage_workspace/last-rejection-reason" 2>/dev/null) == 'storage_remote_changed' ]] || fail 'remote-changed rejection reason file mismatch'
+[[ $(rootpxe_storage_last_reason) == 'storage_remote_changed' ]] || fail 'rootpxe_storage_last_reason remote-changed mismatch'
 [[ $(cat "$tmp/console") == 'Storage request failed (HTTP 409). Check task log.' ]] || fail 'console exposed detailed or non-English diagnostic'
 
 MOCK_RESPONSE='{"error":"本机 NFS 保留源端口繁忙，请稍后重试","reasonCode":"STORAGE_PREFLIGHT_TARGET_INSPECT_FAILED"}'
