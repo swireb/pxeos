@@ -2791,6 +2791,308 @@ rootpxe_lvm_deactivate_target_disk_vgs() {
     return 0
 }
 
+rootpxe_target_disk_sysfs_name() {
+    local disk="$1" resolved="" name=""
+    [[ -n $disk ]] || return 1
+    if [[ -e $disk || -L $disk ]]; then
+        resolved=$(readlink -f -- "$disk" 2>/dev/null) || resolved="$disk"
+    else
+        resolved="$disk"
+    fi
+    name="${resolved#/dev/}"
+    name="${name#/}"
+    name="${name//\//!}"
+    [[ -n $name && $name != . && $name != .. && $name =~ ^[A-Za-z0-9._!-]+$ ]] || return 1
+    printf '%s\n' "$name"
+}
+
+rootpxe_target_disk_sysfs_nodes() {
+    local sys_root="${ROOTPXE_SYSFS_ROOT:-/sys}" disk base child cname
+    local -A seen=()
+    for disk in "$@"; do
+        base=$(rootpxe_target_disk_sysfs_name "$disk") || continue
+        [[ -d $sys_root/class/block/$base ]] || continue
+        if [[ -z ${seen[$base]:-} ]]; then
+            seen[$base]=1
+            printf '%s\n' "$base"
+        fi
+        for child in "$sys_root/class/block/$base"/*; do
+            [[ -d $child && -e $child/partition ]] || continue
+            cname="${child##*/}"
+            [[ -n $cname && $cname != . && $cname != .. && -z ${seen[$cname]:-} ]] || continue
+            seen[$cname]=1
+            printf '%s\n' "$cname"
+        done
+    done
+}
+
+rootpxe_target_disk_holder_snapshot() {
+    local sys_root="${ROOTPXE_SYSFS_ROOT:-/sys}" node entry hname line child cname
+    local -a queue=() lines=() node_holders=()
+    local -A visited=()
+    while IFS= read -r node; do
+        [[ -n $node && -z ${visited[$node]:-} ]] || continue
+        visited[$node]=1
+        queue+=("$node")
+    done < <(rootpxe_target_disk_sysfs_nodes "$@")
+    local idx=0
+    while (( idx < ${#queue[@]} )); do
+        node=${queue[$idx]}
+        idx=$((idx + 1))
+        node_holders=()
+        for entry in "$sys_root/class/block/$node/holders"/*; do
+            [[ -e $entry || -L $entry ]] || continue
+            hname="${entry##*/}"
+            [[ -n $hname && $hname != . && $hname != .. ]] || continue
+            node_holders+=("$hname")
+            if [[ -z ${visited[$hname]:-} ]]; then
+                visited[$hname]=1
+                queue+=("$hname")
+            fi
+        done
+        for child in "$sys_root/class/block/$node"/*; do
+            [[ -d $child && -e $child/partition ]] || continue
+            cname="${child##*/}"
+            [[ -n $cname && $cname != . && $cname != .. && -z ${visited[$cname]:-} ]] || continue
+            visited[$cname]=1
+            queue+=("$cname")
+        done
+        if (( ${#node_holders[@]} > 0 )); then
+            local sorted_holders=""
+            sorted_holders=$(printf '%s\n' "${node_holders[@]}" | LC_ALL=C sort -u | paste -sd, -)
+            lines+=("node=$node holders=$sorted_holders")
+        fi
+    done
+    (( ${#lines[@]} > 0 )) || return 1
+    printf '%s\n' "${lines[@]}" | LC_ALL=C sort -u
+    return 0
+}
+
+rootpxe_release_target_disk_holders() {
+    local sys_root="${ROOTPXE_SYSFS_ROOT:-/sys}"
+    local pass node entry hname child cname sname dm_name
+    local -A allowed=() visited=() holders_set=() part_parent=()
+    local -a queue=() holders_list=() actionable=()
+    local released=0 has_holders=0 has_child_holder=0 stop_ok=0 detached=0
+    rootpxe_target_holder_reason=""
+    rootpxe_target_holders_remaining=""
+
+    while IFS= read -r node; do
+        [[ -n $node ]] || continue
+        allowed[$node]=1
+    done < <(rootpxe_target_disk_sysfs_nodes "$@")
+    (( ${#allowed[@]} > 0 )) || return 0
+
+    for ((pass = 1; pass <= 4; pass++)); do
+        visited=()
+        holders_set=()
+        part_parent=()
+        queue=()
+        holders_list=()
+        actionable=()
+        released=0
+
+        for node in "${!allowed[@]}"; do
+            visited[$node]=1
+            queue+=("$node")
+        done
+        local idx=0
+        while (( idx < ${#queue[@]} )); do
+            node=${queue[$idx]}
+            idx=$((idx + 1))
+            for entry in "$sys_root/class/block/$node/holders"/*; do
+                [[ -e $entry || -L $entry ]] || continue
+                hname="${entry##*/}"
+                [[ -n $hname && $hname != . && $hname != .. ]] || continue
+                if [[ -z ${allowed[$hname]:-} ]]; then
+                    holders_set[$hname]=1
+                fi
+                if [[ -z ${visited[$hname]:-} ]]; then
+                    visited[$hname]=1
+                    queue+=("$hname")
+                fi
+            done
+            for child in "$sys_root/class/block/$node"/*; do
+                [[ -d $child && -e $child/partition ]] || continue
+                cname="${child##*/}"
+                [[ -n $cname && $cname != . && $cname != .. ]] || continue
+                part_parent[$cname]="$node"
+                if [[ -z ${allowed[$cname]:-} ]]; then
+                    holders_set[$cname]=1
+                fi
+                if [[ -z ${visited[$cname]:-} ]]; then
+                    visited[$cname]=1
+                    queue+=("$cname")
+                fi
+            done
+        done
+
+        (( ${#holders_set[@]} > 0 )) || return 0
+        mapfile -t holders_list < <(printf '%s\n' "${!holders_set[@]}" | LC_ALL=C sort -u)
+
+        # Once rootpxe_require_unused_target_disks has confirmed the target
+        # disk tree has no active mounts, swap, or writable FDs, reclaim all
+        # reachable non-partition holders bottom-up (including cross-disk,
+        # partial, or degraded MD/DM stacks). Target nodes in `allowed` are
+        # never added to `holders_set` and are never stopped.
+        for hname in "${holders_list[@]}"; do
+            [[ -z ${part_parent[$hname]:-} && ! -e $sys_root/class/block/$hname/partition ]] || continue
+            has_holders=0
+            for entry in "$sys_root/class/block/$hname/holders"/*; do
+                [[ -e $entry || -L $entry ]] || continue
+                has_holders=1
+                break
+            done
+            (( has_holders == 0 )) || continue
+            has_child_holder=0
+            for child in "$sys_root/class/block/$hname"/*; do
+                [[ -d $child && -e $child/partition ]] || continue
+                cname="${child##*/}"
+                for entry in "$sys_root/class/block/$cname/holders"/*; do
+                    [[ -e $entry || -L $entry ]] || continue
+                    has_child_holder=1
+                    break
+                done
+                (( has_child_holder == 0 )) || break
+            done
+            (( has_child_holder == 0 )) || continue
+            actionable+=("$hname")
+        done
+
+        (( ${#actionable[@]} > 0 )) || break
+
+        for hname in "${actionable[@]}"; do
+            if [[ -e $sys_root/class/block/$hname/dm/name || $hname == dm-* ]]; then
+                dm_name="/dev/$hname"
+                if [[ -r $sys_root/class/block/$hname/dm/name ]]; then
+                    local raw_dm=""
+                    IFS= read -r raw_dm <"$sys_root/class/block/$hname/dm/name" 2>/dev/null || true
+                    if [[ -n $raw_dm && $raw_dm != *[[:cntrl:]]* ]]; then
+                        dm_name="$raw_dm"
+                    fi
+                fi
+                if ! command -v dmsetup >/dev/null 2>&1; then
+                    rootpxe_target_holder_reason=holder_release_failed
+                    rootpxe_target_holders_remaining=$(printf '%s\n' "${holders_list[@]}" | paste -sd, -)
+                    return 1
+                fi
+                if declare -F rootpxe_run_logged_mutation >/dev/null 2>&1; then
+                    rootpxe_run_logged_mutation dmsetup "$hname" dmsetup remove "$dm_name"
+                else
+                    dmsetup remove "$dm_name" >/dev/null 2>&1
+                fi || {
+                    rootpxe_target_holder_reason=holder_release_failed
+                    rootpxe_target_holders_remaining=$(printf '%s\n' "${holders_list[@]}" | paste -sd, -)
+                    return 1
+                }
+                released=1
+            elif [[ -e $sys_root/class/block/$hname/md || ( $hname == md* && ! -e $sys_root/class/block/$hname/partition ) ]]; then
+                if ! command -v mdadm >/dev/null 2>&1; then
+                    rootpxe_target_holder_reason=holder_release_failed
+                    rootpxe_target_holders_remaining=$(printf '%s\n' "${holders_list[@]}" | paste -sd, -)
+                    return 1
+                fi
+                stop_ok=0
+                if declare -F rootpxe_run_logged_mutation >/dev/null 2>&1; then
+                    rootpxe_run_logged_mutation mdadm "$hname" mdadm --stop "/dev/$hname"
+                else
+                    mdadm --stop "/dev/$hname" >/dev/null 2>&1
+                fi && stop_ok=1
+                if (( stop_ok == 0 )); then
+                    detached=0
+                    for entry in "$sys_root/class/block/$hname/slaves"/*; do
+                        [[ -e $entry || -L $entry ]] || continue
+                        sname="${entry##*/}"
+                        [[ -n ${allowed[$sname]:-} ]] || continue
+                        mdadm --fail "/dev/$hname" "/dev/$sname" >/dev/null 2>&1 || true
+                        if mdadm --remove "/dev/$hname" "/dev/$sname" >/dev/null 2>&1; then
+                            detached=1
+                        fi
+                    done
+                    if (( detached == 1 )); then
+                        if declare -F rootpxe_run_logged_mutation >/dev/null 2>&1; then
+                            rootpxe_run_logged_mutation mdadm "$hname" mdadm --stop "/dev/$hname"
+                        else
+                            mdadm --stop "/dev/$hname" >/dev/null 2>&1
+                        fi && stop_ok=1
+                    fi
+                    if (( stop_ok == 0 )); then
+                        local still_held=0
+                        for node in "${!allowed[@]}"; do
+                            if [[ -e $sys_root/class/block/$node/holders/$hname || -L $sys_root/class/block/$node/holders/$hname ]]; then
+                                still_held=1
+                                break
+                            fi
+                        done
+                        (( still_held == 0 )) && stop_ok=1
+                    fi
+                fi
+                if (( stop_ok == 0 )); then
+                    rootpxe_target_holder_reason=holder_release_failed
+                    rootpxe_target_holders_remaining=$(printf '%s\n' "${holders_list[@]}" | paste -sd, -)
+                    return 1
+                fi
+                released=1
+            elif [[ -e $sys_root/class/block/$hname/loop || $hname == loop* ]]; then
+                if ! command -v losetup >/dev/null 2>&1; then
+                    rootpxe_target_holder_reason=holder_release_failed
+                    rootpxe_target_holders_remaining=$(printf '%s\n' "${holders_list[@]}" | paste -sd, -)
+                    return 1
+                fi
+                losetup -d "/dev/$hname" >/dev/null 2>&1 || {
+                    rootpxe_target_holder_reason=holder_release_failed
+                    rootpxe_target_holders_remaining=$(printf '%s\n' "${holders_list[@]}" | paste -sd, -)
+                    return 1
+                }
+                released=1
+            else
+                rootpxe_target_holder_reason=unsupported_disk_holder
+                rootpxe_target_holders_remaining=$(printf '%s\n' "${holders_list[@]}" | paste -sd, -)
+                return 1
+            fi
+        done
+
+        if (( released == 1 )); then
+            if command -v udevadm >/dev/null 2>&1; then
+                udevadm settle --timeout=5 >/dev/null 2>&1 || true
+            fi
+        else
+            break
+        fi
+    done
+
+    local remaining_snapshot=""
+    if remaining_snapshot=$(rootpxe_target_disk_holder_snapshot "$@"); then
+        rootpxe_target_holder_reason=${rootpxe_target_holder_reason:-active_disk_holders}
+        rootpxe_target_holders_remaining=$(awk -F'holders=' 'NF>1{print $2}' <<<"$remaining_snapshot" | tr ',' '\n' | LC_ALL=C sort -u | paste -sd, -)
+        return 1
+    fi
+    return 0
+}
+
+rootpxe_wipe_target_disk_signatures() {
+    local dev_root="${ROOTPXE_DEV_ROOT:-/dev}" disk base node part_dev
+    for disk in "$@"; do
+        base=$(rootpxe_target_disk_sysfs_name "$disk") || continue
+        while IFS= read -r node; do
+            [[ -n $node && $node != "$base" ]] || continue
+            part_dev="$dev_root/$node"
+            if [[ -b $part_dev || -n ${ROOTPXE_DEV_ROOT:-} ]]; then
+                command -v mdadm >/dev/null 2>&1 && mdadm --zero-superblock --force "$part_dev" >/dev/null 2>&1 || true
+                command -v wipefs >/dev/null 2>&1 && wipefs -a "$part_dev" >/dev/null 2>&1 || true
+            fi
+        done < <(rootpxe_target_disk_sysfs_nodes "$disk")
+        if [[ -b $disk || -n ${ROOTPXE_DEV_ROOT:-} ]]; then
+            command -v mdadm >/dev/null 2>&1 && mdadm --zero-superblock --force "$disk" >/dev/null 2>&1 || true
+            command -v wipefs >/dev/null 2>&1 && wipefs -a "$disk" >/dev/null 2>&1 || true
+        fi
+    done
+    if command -v udevadm >/dev/null 2>&1; then
+        udevadm settle --timeout=5 >/dev/null 2>&1 || true
+    fi
+    return 0
+}
+
 rootpxe_lvm_wipe_target_pvs() {
     local disk="$1" plan_file="${2:-}" pvs_json="" pv_paths="" pv_part pv_path fstype listed_in_pvs
     [[ -n $disk ]] || return 1
@@ -3118,7 +3420,17 @@ rootpxe_apply_deployment_layout() {
         fi
         (( reread_attempt < reread_max )) && sleep 1
     done
-    [[ $reread_ok -eq 1 ]] || { rm -f "$map" "$output"; rootpxe_layout_apply_failed PARTPROBE_FAILED partition_table_reread_failed "$partprobe_stderr"; return 1; }
+    if [[ $reread_ok -ne 1 ]]; then
+        if declare -F rootpxe_target_disk_holder_snapshot >/dev/null 2>&1; then
+            local holder_snapshot=""
+            if holder_snapshot=$(rootpxe_target_disk_holder_snapshot "$disk") && [[ -n $holder_snapshot ]]; then
+                printf 'active holders on %s:\n%s\n' "$disk" "$holder_snapshot" >>"$partprobe_stderr"
+            fi
+        fi
+        rm -f "$map" "$output"
+        rootpxe_layout_apply_failed PARTPROBE_FAILED partition_table_reread_failed "$partprobe_stderr"
+        return 1
+    fi
     rootpxe_log_publish partition-reread.log "$partprobe_stderr" partition_reread || printf '[WARN]  Diagnostic log: unavailable.\n' >&2
     rm -f "$partprobe_stderr"
     verify=$(mktemp /tmp/rootpxe-layout-verify.XXXXXX) || { rm -f "$map" "$output"; rootpxe_layout_apply_failed SFDISK_DUMP_FAILED verify_file_create_failed; return 1; }
@@ -6289,8 +6601,15 @@ getHardDisk() {
 
 rootpxe_select_hard_disks() {
     # Get valid devices (filter out 0B disks) once, keeping lsblk enumeration order
-    local devs
-    devs=$(lsblk -dpno KNAME,SIZE -I 3,8,9,179,202,253,259 | awk '$2 != "0B" && !seen[$1]++ { print $1 }')
+    local devs include_majors="3,8,65,66,67,68,69,70,71,104,105,106,107,108,109,110,111,179,202,252,253,254,259"
+    [[ ${mdraid:-} == true ]] && include_majors+=",9"
+    devs=$(lsblk -dpno KNAME,SIZE -I "$include_majors" | awk -v allow_md="${mdraid:-}" '
+        $2 != "0B" && $2 != "0" &&
+        $1 !~ /^\/dev\/(dm-|mapper\/|loop|ram|zram|nbd|sr|fd)/ &&
+        $1 !~ /^\/dev\/mmcblk[0-9]+boot[0-9]+$/ &&
+        ($1 !~ /^\/dev\/md/ || allow_md == "true") &&
+        !seen[$1]++ { print $1 }
+    ')
 
     if [[ -n ${fdrive:-} && ( ${imgType:-} != mpa || ${type:-} != down ) ]]; then
         for spec in ${fdrive//,/ }; do
@@ -7119,6 +7438,9 @@ clearPartitionTables() {
     [[ -z $disk ]] && handleError "No disk passed (${FUNCNAME[0]})\n   Args Passed: $*"
     [[ $nombr -eq 1 ]] && return
     rootpxe_require_unused_target_disks "$disk" || return 1
+    if declare -F rootpxe_wipe_target_disk_signatures >/dev/null 2>&1; then
+        rootpxe_wipe_target_disk_signatures "$disk"
+    fi
     dots "Erasing current MBR/GPT Tables"
     sgdisk -Z $disk >/dev/null 2>&1
     case $? in

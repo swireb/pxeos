@@ -238,12 +238,18 @@ if [[ ${imgType:-} == mpa ]]; then
             rootpxe_lvm_deactivate_target_disk_vgs "$disk" || handleError "PXEOS_STAGE=prepare_partitions CODE=LVM_TARGET_DEACTIVATE_FAILED REASON=unable_to_deactivate_target_vgs"
         done
     fi
+    if declare -F rootpxe_release_target_disk_holders >/dev/null 2>&1; then
+        rootpxe_release_target_disk_holders $disks || handleError "PXEOS_STAGE=prepare_partitions CODE=TARGET_DISK_IN_USE REASON=${rootpxe_target_holder_reason:-active_disk_holders}"
+    fi
 else
     rootpxe_require_unused_target_disks "$hd" || exit 1
     if [[ ${imgType:-} == [Nn] && -n ${rootpxe_resolved_lvm_layout_file:-} ]] && declare -F rootpxe_lvm_wipe_target_pvs >/dev/null 2>&1; then
         rootpxe_lvm_wipe_target_pvs "$hd" || handleError "PXEOS_STAGE=prepare_partitions CODE=LVM_TARGET_WIPE_FAILED REASON=unable_to_wipe_target_pvs"
     elif declare -F rootpxe_lvm_deactivate_target_disk_vgs >/dev/null 2>&1; then
         rootpxe_lvm_deactivate_target_disk_vgs "$hd" || handleError "PXEOS_STAGE=prepare_partitions CODE=LVM_TARGET_DEACTIVATE_FAILED REASON=unable_to_deactivate_target_vgs"
+    fi
+    if declare -F rootpxe_release_target_disk_holders >/dev/null 2>&1; then
+        rootpxe_release_target_disk_holders "$hd" || handleError "PXEOS_STAGE=prepare_partitions CODE=TARGET_DISK_IN_USE TARGET=$hd REASON=${rootpxe_target_holder_reason:-active_disk_holders}"
     fi
 fi
 case ${imgType:-} in
@@ -267,6 +273,9 @@ if [[ ${imgType:-} == [Nn] ]]; then
         handleError "PXEOS_STAGE=layout_validation CODE=INVALID_DEPLOYMENT_LAYOUT REASON=post_format_validation_failed"
     fi
     rootpxe_stage partitioning "partition layout preparing"
+    if [[ ${nombr:-0} -ne 1 ]] && declare -F rootpxe_wipe_target_disk_signatures >/dev/null 2>&1; then
+        rootpxe_wipe_target_disk_signatures "$hd"
+    fi
     if ! rootpxe_apply_deployment_layout "$hd" "$sector_metadata"; then
         handleError "PXEOS_STAGE=layout_apply CODE=${rootpxe_layout_apply_code:-LAYOUT_APPLY_FAILED} REASON=${rootpxe_layout_apply_reason:-unknown}${rootpxe_layout_diagnostics_file:+ DIAGNOSTICS=${rootpxe_layout_diagnostics_file}}"
     fi

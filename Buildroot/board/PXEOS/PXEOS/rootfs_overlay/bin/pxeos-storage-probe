@@ -9,10 +9,11 @@ storage_disk_snapshot() {
         [[ -e $disk && ! -e $disk/partition ]] || continue
         path=$(readlink -f -- "$disk") || return 1
         [[ $path != */virtual/block/* ]] || continue
+        [[ ${disk##*/} == mmcblk[0-9]*boot[0-9]* ]] && continue
         IFS= read -r dev <"$disk/dev" || return 1
         # Match the physical major numbers used by the PXEOS disk selector.
         case ${dev%%:*} in
-            3|8|179|202|253|259) ;;
+            3|8|65|66|67|68|69|70|71|104|105|106|107|108|109|110|111|179|202|252|253|254|259) ;;
             *) continue ;;
         esac
         IFS= read -r size <"$disk/size" || return 1
@@ -36,6 +37,17 @@ storage_no_terminal_error() {
         printf 'ATA error recovery failed: %s\n' "$terminal_error"
         return 1
     fi
+}
+
+storage_has_controllers() {
+    (( ${#controllers[@]} > 0 )) && return 0
+    local pci_class class_val=""
+    for pci_class in /sys/bus/pci/devices/*/class; do
+        [[ -r $pci_class ]] || continue
+        IFS= read -r class_val <"$pci_class" 2>/dev/null || continue
+        case $class_val in 0x01*) return 0 ;; esac
+    done
+    return 1
 }
 
 probe_storage() {
@@ -101,7 +113,56 @@ probe_storage() {
     done
 
     storage_no_terminal_error || return 1
-    if ! storage_disk_snapshot >"$state_dir/disks"; then
+    local snapshot="" next_snapshot="" disk_settle_seconds disk_poll_interval deadline stable_try
+    disk_settle_seconds=${PXEOS_STORAGE_DISK_SETTLE_SECONDS:-10}
+    [[ $disk_settle_seconds =~ ^[0-9]+$ ]] || disk_settle_seconds=10
+    (( wait_seconds < disk_settle_seconds )) && disk_settle_seconds=$wait_seconds
+    disk_poll_interval=${PXEOS_STORAGE_POLL_INTERVAL:-}
+    if [[ -z $disk_poll_interval ]]; then
+        if (( disk_settle_seconds <= 1 )); then
+            disk_poll_interval=0.2
+        else
+            disk_poll_interval=1
+        fi
+    fi
+    if ! snapshot=$(storage_disk_snapshot); then
+        echo 'Unable to record the discovered physical disks.'
+        return 1
+    fi
+    if [[ -z $snapshot ]] && storage_has_controllers; then
+        deadline=$((SECONDS + disk_settle_seconds))
+        while (( SECONDS < deadline )); do
+            sleep "$disk_poll_interval"
+            storage_no_terminal_error || return 1
+            if ! udevadm settle --timeout=5 >/dev/null; then
+                echo 'Storage device events did not settle in udev.'
+                return 1
+            fi
+            if ! snapshot=$(storage_disk_snapshot); then
+                echo 'Unable to record the discovered physical disks.'
+                return 1
+            fi
+            [[ -n $snapshot ]] && break
+        done
+    fi
+    if [[ -n $snapshot ]]; then
+        for ((stable_try = 1; stable_try <= 5; stable_try++)); do
+            if ! udevadm settle --timeout=5 >/dev/null; then
+                echo 'Storage device events did not settle in udev.'
+                return 1
+            fi
+            if ! next_snapshot=$(storage_disk_snapshot); then
+                echo 'Unable to record the discovered physical disks.'
+                return 1
+            fi
+            [[ $next_snapshot == "$snapshot" ]] && break
+            snapshot=$next_snapshot
+            storage_no_terminal_error || return 1
+            sleep "$disk_poll_interval"
+        done
+    fi
+    storage_no_terminal_error || return 1
+    if ! printf '%s' "${snapshot:+$snapshot$'\n'}" >"$state_dir/disks"; then
         echo 'Unable to record the discovered physical disks.'
         return 1
     fi

@@ -1,0 +1,8 @@
+# Override /lib/udev/rules.d/64-md-raid-assembly.rules installed by Buildroot's
+# mdadm package so eudev does not auto-assemble residual linux_raid_member,
+# isw_raid_member, or ddf_raid_member signatures during PXEOS boot and lock
+# target disks before partition-table writes.
+#
+# PXEOS keeps MD assembly explicit in /etc/init.d/S99pxeos only when
+# mdraid=true. /lib/udev/rules.d/63-md-raid-arrays.rules remains intact so
+# explicitly assembled arrays continue to get normal udev symlinks and probing.

@@ -30,7 +30,7 @@ rootpxe_physical_disk_entries() {
           .type? == "disk" and
           (.path? | type == "string" and startswith("/dev/")) and
           (.size? | positive_size) and
-          (.path | test("^/dev/(nbd|loop|ram|zram|md|dm-|mapper/|sr)"; "i") | not) and
+          (.path | test("^/dev/(nbd|loop|ram|zram|md|dm-|mapper/|sr|fd[0-9])"; "i") | not) and
           (.path | test("^/dev/mmcblk[0-9]+boot[0-9]+$"; "i") | not)
         ) |
         if $format == "tsv" then [.path, (.tran // "")] | @tsv else tojson end
@@ -283,20 +283,42 @@ rootpxe_collect_disk_health() {
 }
 
 rootpxe_send_disk_health() {
-    local disk_health collect_result empty_report=0
+    local disk_health collect_result empty_report=0 recheck_attempts recheck_delay attempt
     case "${taskType:-}" in deploy|capture) ;; *) return 0 ;; esac
     rootpxe_require_task_context >/dev/null 2>&1 || return 0
-    if disk_health=$(rootpxe_collect_disk_health); then
-        collect_result=0
-    else
-        collect_result=$?
-    fi
-    [[ $collect_result -eq 0 ]] || {
-        declare -F rootpxe_console_message >/dev/null 2>&1 && rootpxe_console_message WARN 'Disk health inventory was not collected.'
-        return 1
-    }
-    jq -e '.version == 1 and (.disks | type) == "array" and (.disks | length) <= 64 and (tojson | utf8bytelength) <= 131072' <<<"$disk_health" >/dev/null 2>&1 || return 0
-    jq -e '(.disks | length) == 0' <<<"$disk_health" >/dev/null 2>&1 && empty_report=1
+    recheck_attempts=${ROOTPXE_NO_DISK_RECHECK_ATTEMPTS:-3}
+    [[ $recheck_attempts =~ ^[1-9][0-9]*$ ]] || recheck_attempts=3
+    recheck_delay=${ROOTPXE_NO_DISK_RECHECK_DELAY:-1}
+    [[ $recheck_delay =~ ^[0-9]+$ ]] || recheck_delay=1
+    for ((attempt = 1; attempt <= recheck_attempts; attempt++)); do
+        if disk_health=$(rootpxe_collect_disk_health); then
+            collect_result=0
+        else
+            collect_result=$?
+        fi
+        [[ $collect_result -eq 0 ]] || {
+            declare -F rootpxe_console_message >/dev/null 2>&1 && rootpxe_console_message WARN 'Disk health inventory was not collected.'
+            return 1
+        }
+        jq -e '.version == 1 and (.disks | type) == "array" and (.disks | length) <= 64 and (tojson | utf8bytelength) <= 131072' <<<"$disk_health" >/dev/null 2>&1 || {
+            if (( attempt == 1 )); then
+                return 0
+            fi
+            declare -F rootpxe_console_message >/dev/null 2>&1 && rootpxe_console_message WARN 'Disk health inventory was not collected.'
+            return 1
+        }
+        if jq -e '(.disks | length) == 0' <<<"$disk_health" >/dev/null 2>&1; then
+            empty_report=1
+            if (( attempt < recheck_attempts )); then
+                command -v udevadm >/dev/null 2>&1 && udevadm settle --timeout=5 >/dev/null 2>&1 || true
+                (( recheck_delay > 0 )) && sleep "$recheck_delay"
+                continue
+            fi
+        else
+            empty_report=0
+            break
+        fi
+    done
     rootpxe_task_curl -ksf --connect-timeout 5 --max-time 20 \
         --data-urlencode "taskid=$taskid" \
         --data-urlencode "token=$task_token" \
