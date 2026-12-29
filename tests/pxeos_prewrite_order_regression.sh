@@ -18,8 +18,8 @@ sed -n '/^findHDDInfo() {/,/^}/p' "$funcs" >"$tmp/discovery"
 assert absent "$tmp/discovery" 'enableWriteCache'
 awk '/^rootpxe_bind_granted_deploy_targets / {emit=1} emit' "$download" >"$tmp/write-preparation"
 assert before "$tmp/write-preparation" 'rootpxe_bind_granted_deploy_targets' 'rootpxe_require_unused_target_disks'
-assert before "$tmp/write-preparation" 'rootpxe_require_unused_target_disks' 'enableWriteCache'
-assert before "$tmp/write-preparation" 'enableWriteCache' 'preparePartitions'
+assert before "$tmp/write-preparation" 'rootpxe_require_unused_target_disks' 'preparePartitions'
+assert absent "$download" 'enableWriteCache'
 assert before "$tmp/write-preparation" 'validateImageSectorSize "$hd" "$sector_metadata"' 'rootpxe_validate_deployment_layout'
 assert before "$tmp/write-preparation" 'rootpxe_validate_deployment_layout' 'rootpxe_apply_deployment_layout'
 assert before "$upload" 'rootpxe_require_unused_target_disks' '# Do not clear staging'
@@ -45,7 +45,6 @@ for scenario in matching format_allowed format_failed skip_fixed fixed multi raw
     (
         rootpxe_bind_granted_deploy_targets() { printf 'binding\n' >>"$trace"; }
         rootpxe_require_unused_target_disks() { printf 'guard\n' >>"$trace"; }
-        enableWriteCache() { printf 'cache\n' >>"$trace"; }
         rootpxe_stage() { printf "%s\n" "$1" >>"$trace"; }
         rootpxe_deployment_identity_policy_enabled(){ return 1; }
         . "$tmp/preparePartitions"

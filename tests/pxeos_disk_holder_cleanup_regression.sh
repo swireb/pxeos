@@ -38,12 +38,12 @@ done
 lvm_line=$(grep -n 'rootpxe_lvm_deactivate_target_disk_vgs "\$hd"' "$download" | head -n1 | cut -d: -f1)
 holder_mpa_line=$(grep -n 'rootpxe_release_target_disk_holders \$disks' "$download" | head -n1 | cut -d: -f1)
 holder_single_line=$(grep -n 'rootpxe_release_target_disk_holders "\$hd"' "$download" | head -n1 | cut -d: -f1)
-cache_line=$(grep -n 'enableWriteCache "\$hd"' "$download" | head -n1 | cut -d: -f1)
+prepare_line=$(grep -nF '|| preparePartitions' "$download" | head -n1 | cut -d: -f1)
 post_validate_line=$(grep -n 'rootpxe_validate_deployment_layout "\$hd" "\$originalSchemaFile"' "$download" | tail -n1 | cut -d: -f1)
 wipe_line=$(grep -n 'rootpxe_wipe_target_disk_signatures "\$hd"' "$download" | head -n1 | cut -d: -f1)
 apply_line=$(grep -n 'rootpxe_apply_deployment_layout "\$hd" "\$sector_metadata"' "$download" | head -n1 | cut -d: -f1)
-[[ $lvm_line =~ ^[1-9][0-9]*$ && $holder_mpa_line =~ ^[1-9][0-9]*$ && $holder_single_line =~ ^[1-9][0-9]*$ && $cache_line =~ ^[1-9][0-9]*$ && $post_validate_line =~ ^[1-9][0-9]*$ && $wipe_line =~ ^[1-9][0-9]*$ && $apply_line =~ ^[1-9][0-9]*$ ]] || fail 'missing expected lines in pxeos.download'
-(( holder_mpa_line < cache_line && lvm_line < holder_single_line && holder_single_line < cache_line )) || fail 'pxeos.download holder release order is wrong'
+[[ $lvm_line =~ ^[1-9][0-9]*$ && $holder_mpa_line =~ ^[1-9][0-9]*$ && $holder_single_line =~ ^[1-9][0-9]*$ && $prepare_line =~ ^[1-9][0-9]*$ && $post_validate_line =~ ^[1-9][0-9]*$ && $wipe_line =~ ^[1-9][0-9]*$ && $apply_line =~ ^[1-9][0-9]*$ ]] || fail 'missing expected lines in pxeos.download'
+(( holder_mpa_line < prepare_line && lvm_line < holder_single_line && holder_single_line < prepare_line )) || fail 'pxeos.download holder release order is wrong'
 (( post_validate_line < wipe_line && wipe_line < apply_line )) || fail 'pxeos.download signature wipe order is wrong'
 
 # Load real helper functions from funcs.sh

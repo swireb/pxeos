@@ -4713,34 +4713,6 @@ dots() {
     pad=$(printf '%0.1s' "."{1..64})
     printf '%-7s %s%*.*s' '[INFO]' "$str" 0 "$((body_width-${#str}))" "$pad"
 }
-# Enables write caching on the disk passed
-# If the disk does not support write caching this does nothing
-#
-# $1 is the drive
-enableWriteCache()  {
-    local disk="$1"
-    [[ -z $disk ]] && handleError "No disk passed (${FUNCNAME[0]})\n   Args Passed: $*"
-    wcache=$(hdparm -W $disk 2>/dev/null | tr -d '[[:space:]]' | awk -F= '/.*write-caching=/{print $2}')
-    if [[ -z $wcache || $wcache == notsupported ]]; then
-        rootpxe_console_message WARN 'Write caching is not supported.'
-        debugPause
-        return
-    fi
-    dots "Enabling write cache"
-    hdparm -W1 $disk >/dev/null 2>&1
-    case $? in
-        0)
-            echo "Enabled"
-            ;;
-        *)
-            echo "Failed"
-            debugPause
-            handleWarning "Could not set caching status (${FUNCNAME[0]})"
-            return
-            ;;
-    esac
-    debugPause
-}
 # Accept only the exact dosfstools 4.2 dirty-bit diagnostic observed on
 # PXEOS.  Exit status 1 alone is not sufficient: it also represents other
 # recoverable errors and internal inconsistencies.  The only permitted boot

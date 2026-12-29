@@ -44,7 +44,6 @@ rootpxe_plan_deploy_disk_operation() { rootpxe_planned_target_id=disk-fixed; roo
 rootpxe_wait_for_disk_permit() { printf 'permit:%s\n' "$$" >>"$trace"; }
 rootpxe_bind_granted_deploy_targets() { :; }
 rootpxe_deployment_identity_policy_enabled() { return 1; }
-enableWriteCache() { :; }
 findHDDInfo() { [[ $progress_attempt == 3 && -z $resumeStage ]] || exit 93; hd=mock; disks=mock; performRestore() { printf 'restore:%s\n' "$$" >>"$trace"; }; }
 command_exists() { return 1; }
 completeTasking() { printf 'initialize:%s\n' "$$" >>"$trace"; . "$finish_script"; }

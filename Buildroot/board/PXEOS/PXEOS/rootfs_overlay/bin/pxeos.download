@@ -252,9 +252,6 @@ else
         rootpxe_release_target_disk_holders "$hd" || handleError "PXEOS_STAGE=prepare_partitions CODE=TARGET_DISK_IN_USE TARGET=$hd REASON=${rootpxe_target_holder_reason:-active_disk_holders}"
     fi
 fi
-case ${imgType:-} in
-    [Nn]|mps|dd) enableWriteCache "$hd" ;;
-esac
 [[ $nombr -eq 1 ]] && rootpxe_console_message INFO 'Skipping partition layout: single-partition restore.' || preparePartitions
 if [[ ${imgType:-} == [Nn] ]]; then
     unset rootpxe_nvme_reformatted_disk

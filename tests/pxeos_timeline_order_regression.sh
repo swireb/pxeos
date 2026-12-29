@@ -136,7 +136,6 @@ rootpxe_plan_deploy_disk_operation(){ rootpxe_planned_target_id=fixture; rootpxe
 rootpxe_wait_for_disk_permit(){ printf 'permit\n' >>"$trace"; }
 rootpxe_wait_for_disk_permit_batch(){ printf 'permit\n' >>"$trace"; }
 rootpxe_bind_granted_deploy_targets(){ :; }
-enableWriteCache(){ printf 'cache\n' >>"$trace"; }
 preparePartitions(){ printf 'layout\n' >>"$trace"; }
 validateImageSectorSize(){ :; }
 rootpxe_apply_deployment_layout(){ printf 'layout-write\n' >>"$trace"; }
